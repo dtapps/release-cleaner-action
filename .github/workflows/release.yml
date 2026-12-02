@@ -19,46 +19,47 @@ env:
   IMAGE_NAME: ghcr.io/dtapps/release-cleaner-action
 
 jobs:
-  prepare:
+  version-gate:
     name: 校验发布版本
     runs-on: ubuntu-26.04
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
+      tag: ${{ steps.validate.outputs.tag }}
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
-      - name: 校验版本 tag
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 解析版本号
         id: version
+        uses: dtapps/release-version-action@v1.0.2
+        with:
+          mode: parse
+          version: ${{ env.TAG_INPUT }}
+          fetch_tags: false
+      - name: 校验版本号与 Tag
+        id: validate
+        uses: dtapps/release-version-action@v1.0.2
+        with:
+          mode: validate
+          version: ${{ steps.version.outputs.tag }}
+          fetch_tags: true
+      - name: 创建 Tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          if [[ "$TAG" != v* ]]; then
-            TAG="v$TAG"
-          fi
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::版本 tag 必须符合 vX.Y.Z 格式，当前值：$TAG"
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - name: 检查远端 tag 是否存在
-        id: tag_check
-        run: |
-          if gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: 通过 API 创建 tag
-        if: steps.tag_check.outputs.exists == 'false'
-        run: |
-          gh api "repos/${{ github.repository }}/git/refs" \
+          gh api "repos/$REPO/git/refs" \
             -f ref="refs/tags/$TAG" \
-            -f sha="${{ github.sha }}"
+            -f sha="$GITHUB_SHA"
           echo "Tag $TAG 已由工作流创建"
 
   build:
     name: 构建 ${{ matrix.goarch }} 发布镜像
     runs-on: ${{ matrix.os }}
-    needs: prepare
+    needs: version-gate
     strategy:
       matrix:
         include:
@@ -70,7 +71,7 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs['version-gate'].outputs.tag }}
       - name: 设置 Buildx
         uses: docker/setup-buildx-action@v4
       - name: 登录镜像仓库
@@ -85,14 +86,14 @@ jobs:
           context: .
           platforms: linux/${{ matrix.goarch }}
           push: true
-          tags: ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.tag }}-${{ matrix.goarch }}
+          tags: ${{ env.IMAGE_NAME }}:${{ needs['version-gate'].outputs.tag }}-${{ matrix.goarch }}
           provenance: false
           sbom: false
 
   manifest:
     name: 合并发布镜像
     runs-on: ubuntu-26.04
-    needs: [prepare, build]
+    needs: [version-gate, build]
     steps:
       - name: 设置 Buildx
         uses: docker/setup-buildx-action@v4
@@ -104,7 +105,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: 合并版本与 latest 多架构镜像
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ needs['version-gate'].outputs.tag }}
         run: |
           docker buildx imagetools create \
             --tag "$IMAGE_NAME:$TAG" \
@@ -116,7 +117,7 @@ jobs:
             "$IMAGE_NAME:$TAG-arm64"
       - name: 检查多架构镜像
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ needs['version-gate'].outputs.tag }}
         run: |
           docker buildx imagetools inspect "$IMAGE_NAME:$TAG"
           docker buildx imagetools inspect "$IMAGE_NAME:latest"
@@ -124,15 +125,15 @@ jobs:
   release:
     name: 发布 Release
     runs-on: ubuntu-26.04
-    needs: [prepare, manifest]
+    needs: [version-gate, manifest]
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
+      TAG: ${{ needs['version-gate'].outputs.tag }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs['version-gate'].outputs.tag }}
           fetch-depth: 0
       - name: 检查 Release 是否已存在
         id: check
@@ -143,33 +144,37 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
       - name: 生成 Release 正文
-        run: |
-          previous_tag=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
-          if [ -n "$previous_tag" ]; then
-            range="$previous_tag..HEAD"
-          else
-            range="HEAD"
-          fi
-
-          {
-            echo "## 变更内容"
-            echo
-            git log --reverse --pretty=format:'- %s (%h)' --no-merges "$range"
-            echo
-          } > release-notes.md
+        id: changelog
+        uses: dtapps/release-changelog-action@v1.0.3
+        with:
+          mode: changelog
+          version: ${{ needs['version-gate'].outputs.tag }}
+          out_file: release-notes.md
+          fetch_tags: false
       - name: 发布 Release
         if: steps.check.outputs.exists == 'false'
+        env:
+          BODY_FILE: ${{ github.workspace }}/release-notes.md
         run: |
+          if [ -z "$BODY_FILE" ]; then
+            echo "::error::Release 正文文件路径为空"
+            exit 1
+          fi
+          if [ ! -f "$BODY_FILE" ]; then
+            echo "::error::Release 正文文件不存在：$BODY_FILE"
+            exit 1
+          fi
           gh release create "$TAG" \
             --verify-tag \
             --title "Release Cleaner $TAG" \
-            --notes-file release-notes.md
+            --notes-file "$BODY_FILE"
           echo "Release 已发布：${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG"
           echo "如需上架 Marketplace，请编辑该 Release，勾选 Publish this Action to the GitHub Marketplace 并设置分类。"
 
   skillhub-config:
     name: 检查 SkillHub Token
     runs-on: ubuntu-26.04
+    needs: version-gate
     outputs:
       enabled: ${{ steps.config.outputs.enabled }}
     steps:
@@ -187,20 +192,20 @@ jobs:
   skillhub:
     name: 发布 SkillHub
     runs-on: ubuntu-26.04
-    needs: [prepare, release, skillhub-config]
+    needs: [version-gate, release, skillhub-config]
     if: needs.skillhub-config.outputs.enabled == 'true'
     continue-on-error: true
     permissions:
       contents: read
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
+      TAG: ${{ needs['version-gate'].outputs.tag }}
       SKILLHUB_HOST: https://api.skillhub.cn
       SKILL_DIR: skills/github-release-cleaner-action-use
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs['version-gate'].outputs.tag }}
       - name: 同步 Skill 版本
         run: |
           version="${TAG#v}"
@@ -241,6 +246,7 @@ jobs:
   clawhub-config:
     name: 检查 ClawHub Token
     runs-on: ubuntu-26.04
+    needs: version-gate
     outputs:
       enabled: ${{ steps.config.outputs.enabled }}
     steps:
@@ -258,19 +264,19 @@ jobs:
   clawhub:
     name: 发布 ClawHub
     runs-on: ubuntu-26.04
-    needs: [prepare, release, clawhub-config]
+    needs: [version-gate, release, clawhub-config]
     if: needs.clawhub-config.outputs.enabled == 'true'
     continue-on-error: true
     permissions:
       contents: read
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
+      TAG: ${{ needs['version-gate'].outputs.tag }}
       SKILL_DIR: skills/github-release-cleaner-action-use
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs['version-gate'].outputs.tag }}
       - name: 同步 Skill 版本
         id: skill
         run: |
@@ -353,6 +359,7 @@ jobs:
   secure-skills-config:
     name: 检查 360 Secure Skills Token
     runs-on: ubuntu-26.04
+    needs: version-gate
     outputs:
       enabled: ${{ steps.config.outputs.enabled }}
     steps:
@@ -370,19 +377,19 @@ jobs:
   secure-skills:
     name: 发布 Secure Skills
     runs-on: ubuntu-26.04
-    needs: [prepare, release, secure-skills-config]
+    needs: [version-gate, release, secure-skills-config]
     if: needs.secure-skills-config.outputs.enabled == 'true'
     continue-on-error: true
     permissions:
       contents: read
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
+      TAG: ${{ needs['version-gate'].outputs.tag }}
       SKILL_DIR: skills/github-release-cleaner-action-use
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs['version-gate'].outputs.tag }}
       - name: 同步 Skill 版本
         id: skill
         run: |

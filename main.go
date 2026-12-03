@@ -133,7 +133,7 @@ func run(stdout, stderr io.Writer) error {
 	})
 
 	location := localLocation()
-	fmt.Fprintf(stdout, "使用时区: %s\n", location)
+	_, _ = fmt.Fprintf(stdout, "使用时区: %s\n", location)
 
 	ctx := context.Background()
 	client, err := github.NewClient(
@@ -149,7 +149,7 @@ func run(stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("获取 Release 列表失败: %w", err)
 	}
-	fmt.Fprintf(stdout, "共发现 %d 个 Release\n", len(releases))
+	_, _ = fmt.Fprintf(stdout, "共发现 %d 个 Release\n", len(releases))
 
 	var tags []Tag
 	if deleteTag {
@@ -157,7 +157,7 @@ func run(stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("获取 Git Tag 列表失败: %w", err)
 		}
-		fmt.Fprintf(stdout, "共发现 %d 个 Git Tag\n", len(tags))
+		_, _ = fmt.Fprintf(stdout, "共发现 %d 个 Git Tag\n", len(tags))
 		if mode != "regex" {
 			if err := populateTagCreatedAt(ctx, client, owner, repo, tags, releases, location, protectRegex); err != nil {
 				return fmt.Errorf("获取 Git Tag 时间失败: %w", err)
@@ -174,66 +174,66 @@ func run(stdout, stderr io.Writer) error {
 	if len(toDeleteReleases) == 0 && len(toDeleteTags) == 0 {
 		if !deleteTag {
 			if len(releases) == 0 {
-				fmt.Fprintln(stdout, "没有需要清理的 Release")
+				_, _ = fmt.Fprintln(stdout, "没有需要清理的 Release")
 			} else {
-				fmt.Fprintln(stdout, "所有版本都在保护范围内，无需清理")
+				_, _ = fmt.Fprintln(stdout, "所有版本都在保护范围内，无需清理")
 			}
 			return nil
 		}
 		if len(releases) == 0 && len(tags) == 0 {
-			fmt.Fprintln(stdout, "没有需要清理的 Release 或 Git Tag")
+			_, _ = fmt.Fprintln(stdout, "没有需要清理的 Release 或 Git Tag")
 		} else {
-			fmt.Fprintln(stdout, "所有版本都在保护范围内或无需清理")
+			_, _ = fmt.Fprintln(stdout, "所有版本都在保护范围内或无需清理")
 		}
 		return nil
 	}
 
 	if len(toDeleteReleases) > 0 {
-		fmt.Fprintf(stdout, "\n计划删除 %d 个 Release:\n", len(toDeleteReleases))
+		_, _ = fmt.Fprintf(stdout, "\n计划删除 %d 个 Release:\n", len(toDeleteReleases))
 		for _, rel := range toDeleteReleases {
-			fmt.Fprintf(stdout, "  [%d] %s (%s)\n", rel.ID, rel.TagName, displayTime(rel.CreatedAt, location))
+			_, _ = fmt.Fprintf(stdout, "  [%d] %s (%s)\n", rel.ID, rel.TagName, displayTime(rel.CreatedAt, location))
 		}
 	}
 	if len(toDeleteTags) > 0 {
-		fmt.Fprintf(stdout, "\n计划删除 %d 个 Git Tag:\n", len(toDeleteTags))
+		_, _ = fmt.Fprintf(stdout, "\n计划删除 %d 个 Git Tag:\n", len(toDeleteTags))
 		for _, tag := range toDeleteTags {
-			fmt.Fprintf(stdout, "  %s (%s)\n", tag.Name, displayTime(tag.CreatedAt, location))
+			_, _ = fmt.Fprintf(stdout, "  %s (%s)\n", tag.Name, displayTime(tag.CreatedAt, location))
 		}
 	}
 
 	if dryRun {
-		fmt.Fprintln(stdout, "\ndry-run 模式，未执行任何删除。设置 dry_run: false 后生效")
+		_, _ = fmt.Fprintln(stdout, "\ndry-run 模式，未执行任何删除。设置 dry_run: false 后生效")
 		return nil
 	}
 
 	var deleteErrs []string
 	releaseSuccess, releaseFail := 0, 0
 	for _, rel := range toDeleteReleases {
-		fmt.Fprintf(stdout, "\n删除 Release [%d] %s... ", rel.ID, rel.TagName)
+		_, _ = fmt.Fprintf(stdout, "\n删除 Release [%d] %s... ", rel.ID, rel.TagName)
 		if err := deleteRelease(ctx, client, owner, repo, rel.ID); err != nil {
-			fmt.Fprintf(stdout, "失败: %v\n", err)
+			_, _ = fmt.Fprintf(stdout, "失败: %v\n", err)
 			releaseFail++
 			deleteErrs = append(deleteErrs, fmt.Sprintf("Release %s: %v", rel.TagName, err))
 			continue
 		}
-		fmt.Fprintln(stdout, "Release 已删除")
+		_, _ = fmt.Fprintln(stdout, "Release 已删除")
 		releaseSuccess++
 	}
 
 	tagSuccess, tagFail := 0, 0
 	for _, tag := range toDeleteTags {
-		fmt.Fprintf(stdout, "\n删除 Git Tag %s... ", tag.Name)
+		_, _ = fmt.Fprintf(stdout, "\n删除 Git Tag %s... ", tag.Name)
 		if err := deleteGitTag(ctx, client, owner, repo, tag.Name); err != nil {
-			fmt.Fprintf(stdout, "失败: %v\n", err)
+			_, _ = fmt.Fprintf(stdout, "失败: %v\n", err)
 			tagFail++
 			deleteErrs = append(deleteErrs, fmt.Sprintf("Git Tag %s: %v", tag.Name, err))
 			continue
 		}
-		fmt.Fprintln(stdout, "Git Tag 已删除")
+		_, _ = fmt.Fprintln(stdout, "Git Tag 已删除")
 		tagSuccess++
 	}
 
-	fmt.Fprintf(stdout, "\n完成: Release 成功 %d, 失败 %d; Git Tag 成功 %d, 失败 %d\n", releaseSuccess, releaseFail, tagSuccess, tagFail)
+	_, _ = fmt.Fprintf(stdout, "\n完成: Release 成功 %d, 失败 %d; Git Tag 成功 %d, 失败 %d\n", releaseSuccess, releaseFail, tagSuccess, tagFail)
 	if len(deleteErrs) > 0 {
 		return fmt.Errorf("删除失败 %d 项:\n  - %s", len(deleteErrs), strings.Join(deleteErrs, "\n  - "))
 	}
@@ -242,14 +242,14 @@ func run(stdout, stderr io.Writer) error {
 
 // printInputs 在开始执行前打印解析后的输入参数，便于排查流水线配置。
 func printInputs(w io.Writer, p inputParams) {
-	tokenStatus := "未设置"
+	displayStatus := "未设置"
 	if p.tokenSet {
-		tokenStatus = "已设置（不回显）"
+		displayStatus = "已设置（不回显）"
 	}
 	_, _ = fmt.Fprintln(w, "输入参数:")
 	_, _ = fmt.Fprintf(w, "  repository=%s（目标仓库）\n", p.repository)
 	_, _ = fmt.Fprintf(w, "  api_endpoint=%s（GitHub API 地址）\n", p.apiEndpoint)
-	_, _ = fmt.Fprintf(w, "  token=%s（GitHub Token）\n", tokenStatus)
+	_, _ = fmt.Fprintf(w, "  token=%s（GitHub Token）\n", displayStatus)
 	_, _ = fmt.Fprintf(w, "  mode=%s（清理模式）\n", p.mode)
 	_, _ = fmt.Fprintf(w, "  keep=%d（保留最近版本数）\n", p.keep)
 	_, _ = fmt.Fprintf(w, "  days=%d（保留天数）\n", p.days)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -29,17 +30,30 @@ type TagCommit struct {
 	SHA string `json:"sha"`
 }
 
+type inputParams struct {
+	repository  string
+	apiEndpoint string
+	tokenSet    bool
+	mode        string
+	keep        int
+	days        int
+	regex       string
+	protect     string
+	deleteTag   bool
+	dryRun      bool
+}
+
 // main 启动清理任务，并在失败时输出错误并退出。
 func main() {
 	printTimeInfo(os.Stdout)
-	if err := run(); err != nil {
+	if err := run(os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "错误: %v\n", err)
 		os.Exit(1)
 	}
 }
 
 // run 校验参数，筛选并清理 Release 与可选的 Git Tag。
-func run() error {
+func run(stdout, stderr io.Writer) error {
 	apiEndpoint := strings.TrimRight(getEnv("GITHUB_API_URL", "https://api.github.com"), "/")
 	token := getEnv("INPUT_TOKEN", os.Getenv("GITHUB_TOKEN"))
 	slug := os.Getenv("GITHUB_REPOSITORY")
@@ -105,8 +119,21 @@ func run() error {
 		return fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
 	}
 
+	printInputs(stderr, inputParams{
+		repository:  slug,
+		apiEndpoint: apiEndpoint,
+		tokenSet:    token != "",
+		mode:        mode,
+		keep:        keep,
+		days:        days,
+		regex:       regexPattern,
+		protect:     protectPattern,
+		deleteTag:   deleteTag,
+		dryRun:      dryRun,
+	})
+
 	location := localLocation()
-	fmt.Printf("使用时区: %s\n", location)
+	fmt.Fprintf(stdout, "使用时区: %s\n", location)
 
 	ctx := context.Background()
 	client, err := github.NewClient(
@@ -122,7 +149,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("获取 Release 列表失败: %w", err)
 	}
-	fmt.Printf("共发现 %d 个 Release\n", len(releases))
+	fmt.Fprintf(stdout, "共发现 %d 个 Release\n", len(releases))
 
 	var tags []Tag
 	if deleteTag {
@@ -130,7 +157,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("获取 Git Tag 列表失败: %w", err)
 		}
-		fmt.Printf("共发现 %d 个 Git Tag\n", len(tags))
+		fmt.Fprintf(stdout, "共发现 %d 个 Git Tag\n", len(tags))
 		if mode != "regex" {
 			if err := populateTagCreatedAt(ctx, client, owner, repo, tags, releases, location, protectRegex); err != nil {
 				return fmt.Errorf("获取 Git Tag 时间失败: %w", err)
@@ -147,70 +174,89 @@ func run() error {
 	if len(toDeleteReleases) == 0 && len(toDeleteTags) == 0 {
 		if !deleteTag {
 			if len(releases) == 0 {
-				fmt.Println("没有需要清理的 Release")
+				fmt.Fprintln(stdout, "没有需要清理的 Release")
 			} else {
-				fmt.Println("所有版本都在保护范围内，无需清理")
+				fmt.Fprintln(stdout, "所有版本都在保护范围内，无需清理")
 			}
 			return nil
 		}
 		if len(releases) == 0 && len(tags) == 0 {
-			fmt.Println("没有需要清理的 Release 或 Git Tag")
+			fmt.Fprintln(stdout, "没有需要清理的 Release 或 Git Tag")
 		} else {
-			fmt.Println("所有版本都在保护范围内或无需清理")
+			fmt.Fprintln(stdout, "所有版本都在保护范围内或无需清理")
 		}
 		return nil
 	}
 
 	if len(toDeleteReleases) > 0 {
-		fmt.Printf("\n计划删除 %d 个 Release:\n", len(toDeleteReleases))
+		fmt.Fprintf(stdout, "\n计划删除 %d 个 Release:\n", len(toDeleteReleases))
 		for _, rel := range toDeleteReleases {
-			fmt.Printf("  [%d] %s (%s)\n", rel.ID, rel.TagName, displayTime(rel.CreatedAt, location))
+			fmt.Fprintf(stdout, "  [%d] %s (%s)\n", rel.ID, rel.TagName, displayTime(rel.CreatedAt, location))
 		}
 	}
 	if len(toDeleteTags) > 0 {
-		fmt.Printf("\n计划删除 %d 个 Git Tag:\n", len(toDeleteTags))
+		fmt.Fprintf(stdout, "\n计划删除 %d 个 Git Tag:\n", len(toDeleteTags))
 		for _, tag := range toDeleteTags {
-			fmt.Printf("  %s (%s)\n", tag.Name, displayTime(tag.CreatedAt, location))
+			fmt.Fprintf(stdout, "  %s (%s)\n", tag.Name, displayTime(tag.CreatedAt, location))
 		}
 	}
 
 	if dryRun {
-		fmt.Println("\ndry-run 模式，未执行任何删除。设置 dry_run: false 后生效")
+		fmt.Fprintln(stdout, "\ndry-run 模式，未执行任何删除。设置 dry_run: false 后生效")
 		return nil
 	}
 
 	var deleteErrs []string
 	releaseSuccess, releaseFail := 0, 0
 	for _, rel := range toDeleteReleases {
-		fmt.Printf("\n删除 Release [%d] %s... ", rel.ID, rel.TagName)
+		fmt.Fprintf(stdout, "\n删除 Release [%d] %s... ", rel.ID, rel.TagName)
 		if err := deleteRelease(ctx, client, owner, repo, rel.ID); err != nil {
-			fmt.Printf("失败: %v\n", err)
+			fmt.Fprintf(stdout, "失败: %v\n", err)
 			releaseFail++
 			deleteErrs = append(deleteErrs, fmt.Sprintf("Release %s: %v", rel.TagName, err))
 			continue
 		}
-		fmt.Println("Release 已删除")
+		fmt.Fprintln(stdout, "Release 已删除")
 		releaseSuccess++
 	}
 
 	tagSuccess, tagFail := 0, 0
 	for _, tag := range toDeleteTags {
-		fmt.Printf("\n删除 Git Tag %s... ", tag.Name)
+		fmt.Fprintf(stdout, "\n删除 Git Tag %s... ", tag.Name)
 		if err := deleteGitTag(ctx, client, owner, repo, tag.Name); err != nil {
-			fmt.Printf("失败: %v\n", err)
+			fmt.Fprintf(stdout, "失败: %v\n", err)
 			tagFail++
 			deleteErrs = append(deleteErrs, fmt.Sprintf("Git Tag %s: %v", tag.Name, err))
 			continue
 		}
-		fmt.Println("Git Tag 已删除")
+		fmt.Fprintln(stdout, "Git Tag 已删除")
 		tagSuccess++
 	}
 
-	fmt.Printf("\n完成: Release 成功 %d, 失败 %d; Git Tag 成功 %d, 失败 %d\n", releaseSuccess, releaseFail, tagSuccess, tagFail)
+	fmt.Fprintf(stdout, "\n完成: Release 成功 %d, 失败 %d; Git Tag 成功 %d, 失败 %d\n", releaseSuccess, releaseFail, tagSuccess, tagFail)
 	if len(deleteErrs) > 0 {
 		return fmt.Errorf("删除失败 %d 项:\n  - %s", len(deleteErrs), strings.Join(deleteErrs, "\n  - "))
 	}
 	return nil
+}
+
+// printInputs 在开始执行前打印解析后的输入参数，便于排查流水线配置。
+func printInputs(w io.Writer, p inputParams) {
+	tokenStatus := "未设置"
+	if p.tokenSet {
+		tokenStatus = "已设置（不回显）"
+	}
+	_, _ = fmt.Fprintln(w, "输入参数:")
+	_, _ = fmt.Fprintf(w, "  repository=%s（目标仓库）\n", p.repository)
+	_, _ = fmt.Fprintf(w, "  api_endpoint=%s（GitHub API 地址）\n", p.apiEndpoint)
+	_, _ = fmt.Fprintf(w, "  token=%s（GitHub Token）\n", tokenStatus)
+	_, _ = fmt.Fprintf(w, "  mode=%s（清理模式）\n", p.mode)
+	_, _ = fmt.Fprintf(w, "  keep=%d（保留最近版本数）\n", p.keep)
+	_, _ = fmt.Fprintf(w, "  days=%d（保留天数）\n", p.days)
+	_, _ = fmt.Fprintf(w, "  regex=%s（删除匹配正则）\n", p.regex)
+	_, _ = fmt.Fprintf(w, "  protect=%s（保护名单正则）\n", p.protect)
+	_, _ = fmt.Fprintf(w, "  delete_git_tag=%t（是否清理 Git Tag）\n", p.deleteTag)
+	_, _ = fmt.Fprintf(w, "  dry_run=%t（是否仅预演）\n", p.dryRun)
 }
 
 // fetchAllReleases 分页获取仓库的全部 Release。

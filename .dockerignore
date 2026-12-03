@@ -8,6 +8,7 @@
 .task
 .trae
 .codebuddy
+.DS_Store
 
 # Ai
 AGENTS.md

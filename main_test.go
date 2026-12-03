@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -15,6 +17,40 @@ import (
 
 	"github.com/google/go-github/v93/github"
 )
+
+func TestPrintInputs(t *testing.T) {
+	var output bytes.Buffer
+	printInputs(&output, inputParams{
+		repository:  "acme/app",
+		apiEndpoint: "https://api.github.com",
+		tokenSet:    true,
+		mode:        "by_count",
+		keep:        5,
+		days:        30,
+		regex:       "^test-",
+		protect:     `^(v\d+\.\d+\.\d+)$`,
+		deleteTag:   true,
+		dryRun:      false,
+	})
+
+	for _, want := range []string{
+		"输入参数:",
+		"repository=acme/app（目标仓库）",
+		"api_endpoint=https://api.github.com（GitHub API 地址）",
+		"token=已设置（不回显）（GitHub Token）",
+		"mode=by_count（清理模式）",
+		"keep=5（保留最近版本数）",
+		"days=30（保留天数）",
+		"regex=^test-（删除匹配正则）",
+		`protect=^(v\d+\.\d+\.\d+)$（保护名单正则）`,
+		"delete_git_tag=true（是否清理 Git Tag）",
+		"dry_run=false（是否仅预演）",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("printInputs() 缺少 %q: %s", want, output.String())
+		}
+	}
+}
 
 func TestRunCleansReleasesAndTagsIndependentlyWhenCountsDiffer(t *testing.T) {
 	releases := []Release{
@@ -51,7 +87,7 @@ func TestRunCleansReleasesAndTagsIndependentlyWhenCountsDiffer(t *testing.T) {
 	defer server.Close()
 
 	setRunEnv(t, server.URL, "by_count", "1", "^$", "true", "false")
-	if err := run(); err != nil {
+	if err := run(io.Discard, io.Discard); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 
@@ -102,7 +138,7 @@ func TestRunCleansOrphanTagsWhenNoReleases(t *testing.T) {
 	defer server.Close()
 
 	setRunEnv(t, server.URL, "by_count", "1", "^$", "true", "false")
-	if err := run(); err != nil {
+	if err := run(io.Discard, io.Discard); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 
@@ -141,7 +177,7 @@ func TestRunCleansReleasesWhenNoTags(t *testing.T) {
 	defer server.Close()
 
 	setRunEnv(t, server.URL, "by_count", "1", "^$", "true", "false")
-	if err := run(); err != nil {
+	if err := run(io.Discard, io.Discard); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 

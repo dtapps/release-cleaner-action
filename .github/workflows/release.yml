@@ -146,7 +146,7 @@ jobs:
           fi
       - name: 生成 Release 正文
         id: changelog
-        uses: dtapps/release-changelog-action@v1.0.9
+        uses: dtapps/release-changelog-action@v1.0.12
         with:
           mode: changelog
           version: ${{ needs['version-gate'].outputs.tag }}

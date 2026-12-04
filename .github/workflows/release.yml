@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 0
       - name: 解析版本号
         id: version
-        uses: dtapps/release-version-action@v1.0.7
+        uses: dtapps/release-version-action@v1.0.8
         with:
           mode: parse
           version: ${{ env.TAG_INPUT }}
@@ -41,7 +41,7 @@ jobs:
           fetch_tags: false
       - name: 校验版本号与 Tag
         id: validate
-        uses: dtapps/release-version-action@v1.0.7
+        uses: dtapps/release-version-action@v1.0.8
         with:
           mode: validate
           version: ${{ steps.version.outputs.tag }}

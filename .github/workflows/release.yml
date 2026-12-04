@@ -172,6 +172,43 @@ jobs:
           echo "Release 已发布：${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG"
           echo "如需上架 Marketplace，请编辑该 Release，勾选 Publish this Action to the GitHub Marketplace 并设置分类。"
 
+  # Release 发布后，用本仓库自己的 Action 把更新内容发布到 Discussions。
+  # 正文来自 release-changelog 的 discussions 模式，本 Action 只负责按标题幂等创建或更新。
+  announce:
+    name: 发布发版公告
+    runs-on: ubuntu-26.04
+    needs: [version-gate, release]
+    # nightly 每天一个 tag：跳过公告，避免把 Discussions 刷成日报。
+    if: ${{ !contains(needs['version-gate'].outputs.tag, 'nightly') }}
+    permissions:
+      contents: read
+      discussions: write
+    env:
+      VERSION: ${{ needs['version-gate'].outputs.tag }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs['version-gate'].outputs.tag }}
+          fetch-depth: 0
+      - name: 生成发版公告正文
+        id: changelog
+        uses: dtapps/release-changelog-action@v1.0.12
+        with:
+          mode: discussions
+          version: ${{ env.VERSION }}
+          out_file: announcement_body.md
+          fetch_tags: false # 上面 fetch-depth: 0 已带全量历史与 Tag
+      - name: 发布发版公告
+        id: announce
+        uses: dtapps/release-announce-action@v1.0.0
+        with:
+          mode: discussions
+          version: ${{ steps.changelog.outputs.version }}
+          previous_tag: ${{ steps.changelog.outputs.previous_tag }}
+          body_file: ${{ steps.changelog.outputs.body_file }}
+          category: General
+
   skillhub-config:
     name: 检查 SkillHub Token
     runs-on: ubuntu-26.04

@@ -72,7 +72,9 @@ protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
 - `by_days`：保留 N 天内的未受保护版本，删除更早版本。
 - `regex`：删除名称匹配 `regex` 且未命中 `protect` 的版本，不依赖版本时间。
 - `protect` 始终优先，匹配的 Release 和 Tag 都不会删除。
-- Release 与 Git Tag 分别筛选、分别删除，不要求名称或数量一一对应。
+- Release 与 Git Tag 分别筛选，先删 Release 再删 Git Tag。
+- 同名 Release 删除失败时，对应 Git Tag 会跳过删除并在日志中标注，避免留下 Release 还在、Tag 已删的不一致状态；其余 Tag 不受影响。
+- 同名 Release 刚删除成功时，Tag 删除失败会自动重试（最多 2 次，间隔 3 秒）；重试仍失败才计入失败项。
 - 开启 Tag 清理后，没有对应 Release 的 Tag 也会参与判断。
 - `by_days` 优先使用 `TZ` 指定时区，未设置时使用运行环境本地时区，无法获取时回退 UTC。
 
@@ -166,4 +168,4 @@ Git Tag 删除不可恢复。仅在用户明确要求时开启，并先预演：
 
 ### 部分删除失败
 
-Action 会继续处理其余候选，但最终返回失败。根据日志定位失败的 Release 或 Tag，检查权限和资源状态；不要用 `continue-on-error: true` 掩盖失败。
+Action 会继续处理其余候选，但最终返回失败。同名 Release 删除失败时，对应 Git Tag 会跳过删除并在日志中标注“跳过”。根据日志定位失败的 Release 或 Tag，检查权限和资源状态；不要用 `continue-on-error: true` 掩盖失败。

@@ -14,6 +14,12 @@ import (
 	"github.com/google/go-github/v93/github"
 )
 
+// 同名 Release 刚删除成功时，删除 Tag 若失败按此策略重试，规避 API 瞬时错误或最终一致性延迟。
+var (
+	tagDeleteRetries    = 2
+	tagDeleteRetryDelay = 3 * time.Second
+)
+
 type Release struct {
 	ID        int64  `json:"id"`
 	TagName   string `json:"tag_name"`
@@ -208,22 +214,37 @@ func run(stdout, stderr io.Writer) error {
 
 	var deleteErrs []string
 	releaseSuccess, releaseFail := 0, 0
+	failedReleaseTags := make(map[string]bool)
+	deletedReleaseTags := make(map[string]bool)
 	for _, rel := range toDeleteReleases {
 		_, _ = fmt.Fprintf(stdout, "\n删除 Release [%d] %s... ", rel.ID, rel.TagName)
 		if err := deleteRelease(ctx, client, owner, repo, rel.ID); err != nil {
 			_, _ = fmt.Fprintf(stdout, "失败: %v\n", err)
 			releaseFail++
+			failedReleaseTags[rel.TagName] = true
 			deleteErrs = append(deleteErrs, fmt.Sprintf("Release %s: %v", rel.TagName, err))
 			continue
 		}
 		_, _ = fmt.Fprintln(stdout, "Release 已删除")
 		releaseSuccess++
+		deletedReleaseTags[rel.TagName] = true
 	}
 
-	tagSuccess, tagFail := 0, 0
+	tagSuccess, tagFail, tagSkipped := 0, 0, 0
 	for _, tag := range toDeleteTags {
+		if failedReleaseTags[tag.Name] {
+			tagSkipped++
+			_, _ = fmt.Fprintf(stdout, "\n跳过 Git Tag %s：同名 Release 删除失败，保持版本一致性\n", tag.Name)
+			continue
+		}
 		_, _ = fmt.Fprintf(stdout, "\n删除 Git Tag %s... ", tag.Name)
-		if err := deleteGitTag(ctx, client, owner, repo, tag.Name); err != nil {
+		var err error
+		if deletedReleaseTags[tag.Name] {
+			err = deleteTagWithRetry(stdout, ctx, client, owner, repo, tag.Name, tagDeleteRetries, tagDeleteRetryDelay)
+		} else {
+			err = deleteGitTag(ctx, client, owner, repo, tag.Name)
+		}
+		if err != nil {
 			_, _ = fmt.Fprintf(stdout, "失败: %v\n", err)
 			tagFail++
 			deleteErrs = append(deleteErrs, fmt.Sprintf("Git Tag %s: %v", tag.Name, err))
@@ -233,7 +254,7 @@ func run(stdout, stderr io.Writer) error {
 		tagSuccess++
 	}
 
-	_, _ = fmt.Fprintf(stdout, "\n完成: Release 成功 %d, 失败 %d; Git Tag 成功 %d, 失败 %d\n", releaseSuccess, releaseFail, tagSuccess, tagFail)
+	_, _ = fmt.Fprintf(stdout, "\n完成: Release 成功 %d, 失败 %d; Git Tag 成功 %d, 失败 %d, 跳过 %d\n", releaseSuccess, releaseFail, tagSuccess, tagFail, tagSkipped)
 	if len(deleteErrs) > 0 {
 		return fmt.Errorf("删除失败 %d 项:\n  - %s", len(deleteErrs), strings.Join(deleteErrs, "\n  - "))
 	}
@@ -486,6 +507,17 @@ func deleteRelease(ctx context.Context, client *github.Client, owner, repo strin
 // deleteGitTag 删除指定名称的 Git Tag 引用。
 func deleteGitTag(ctx context.Context, client *github.Client, owner, repo, tag string) error {
 	_, err := client.Git.DeleteRef(ctx, owner, repo, "tags/"+tag)
+	return err
+}
+
+// deleteTagWithRetry 删除 Git Tag，失败时按固定间隔重试。
+func deleteTagWithRetry(stdout io.Writer, ctx context.Context, client *github.Client, owner, repo, tag string, retries int, delay time.Duration) error {
+	err := deleteGitTag(ctx, client, owner, repo, tag)
+	for i := 0; err != nil && i < retries; i++ {
+		time.Sleep(delay)
+		_, _ = fmt.Fprintf(stdout, "重试 (%d/%d)... ", i+1, retries)
+		err = deleteGitTag(ctx, client, owner, repo, tag)
+	}
 	return err
 }
 

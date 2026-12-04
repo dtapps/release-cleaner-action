@@ -37,6 +37,16 @@ func TestResolveParamPriority(t *testing.T) {
 }
 
 func TestLoadConfigFile(t *testing.T) {
+	t.Run("empty path returns empty config", func(t *testing.T) {
+		cfg, err := loadConfigFile("", false)
+		if err != nil {
+			t.Fatalf("loadConfigFile() error = %v", err)
+		}
+		if cfg == nil || cfg.Days != nil || len(cfg.Modes) != 0 {
+			t.Fatalf("loadConfigFile() = %+v, want empty config", cfg)
+		}
+	})
+
 	t.Run("missing default path returns empty config", func(t *testing.T) {
 		cfg, err := loadConfigFile(filepath.Join(t.TempDir(), "absent.yml"), false)
 		if err != nil {
@@ -58,6 +68,7 @@ func TestLoadConfigFile(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "release-cleaner.yml")
 		content := `
 keep: 5
+days: 30
 dry_run: true
 modes:
   by_count:
@@ -73,8 +84,8 @@ modes:
 		if err != nil {
 			t.Fatalf("loadConfigFile() error = %v", err)
 		}
-		if cfg.keepString() != "5" || cfg.dryRunString() != "true" {
-			t.Fatalf("global = keep %q, dry_run %q; want 5, true", cfg.keepString(), cfg.dryRunString())
+		if cfg.keepString() != "5" || cfg.daysString() != "30" || cfg.dryRunString() != "true" {
+			t.Fatalf("global = keep %q, days %q, dry_run %q; want 5, 30, true", cfg.keepString(), cfg.daysString(), cfg.dryRunString())
 		}
 		if got := cfg.Modes["by_count"].keepString(); got != "3" {
 			t.Fatalf("by_count keep = %q, want 3", got)

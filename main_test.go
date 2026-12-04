@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -315,6 +316,366 @@ func TestRunDoesNotRetryOrphanTagDelete(t *testing.T) {
 	assertDeleted(t, api.deleted, []string{"tag:orphan"})
 	if api.tagDELETEs != 1 {
 		t.Fatalf("tag DELETE requests = %d, want 1 (no retry for orphan tag)", api.tagDELETEs)
+	}
+}
+
+func TestFilterReleasesByDaysAndRegex(t *testing.T) {
+	protect := regexp.MustCompile(`^(v2|test-protected)$`)
+	match := regexp.MustCompile(`^test-`)
+
+	t.Run("by_days deletes unprotected releases older than cutoff", func(t *testing.T) {
+		releases := []Release{
+			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
+			{ID: 2, TagName: "v2", CreatedAt: "2020-01-01T00:00:00Z"},
+			{ID: 3, TagName: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
+		}
+		got := filterReleases(releases, "by_days", 0, 30, time.UTC, protect, nil)
+		var names []string
+		for _, rel := range got {
+			names = append(names, rel.TagName)
+		}
+		if !reflect.DeepEqual(names, []string{"test-1", "v1"}) {
+			t.Fatalf("by_days toDelete = %v, want [test-1 v1]", names)
+		}
+	})
+
+	t.Run("by_days skips unparseable dates", func(t *testing.T) {
+		releases := []Release{{ID: 1, TagName: "bad", CreatedAt: "not-a-time"}}
+		if got := filterReleases(releases, "by_days", 0, 30, time.UTC, nil, nil); len(got) != 0 {
+			t.Fatalf("by_days toDelete = %v, want empty", got)
+		}
+	})
+
+	t.Run("regex deletes matching unprotected releases", func(t *testing.T) {
+		releases := []Release{
+			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
+			{ID: 2, TagName: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
+			{ID: 3, TagName: "test-protected", CreatedAt: "2024-04-01T00:00:00Z"},
+		}
+		got := filterReleases(releases, "regex", 0, 0, time.UTC, protect, match)
+		var names []string
+		for _, rel := range got {
+			names = append(names, rel.TagName)
+		}
+		if !reflect.DeepEqual(names, []string{"test-1"}) {
+			t.Fatalf("regex toDelete = %v, want [test-1]", names)
+		}
+	})
+}
+
+func TestFilterTagsByDaysAndRegex(t *testing.T) {
+	protect := regexp.MustCompile(`^(v2|test-protected)$`)
+	match := regexp.MustCompile(`^test-`)
+
+	t.Run("by_days deletes unprotected tags older than cutoff", func(t *testing.T) {
+		tags := []Tag{
+			{Name: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
+			{Name: "v2", CreatedAt: "2020-01-01T00:00:00Z"},
+			{Name: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
+		}
+		got := filterTags(tags, "by_days", 0, 30, time.UTC, protect, nil)
+		var names []string
+		for _, tag := range got {
+			names = append(names, tag.Name)
+		}
+		if !reflect.DeepEqual(names, []string{"test-1", "v1"}) {
+			t.Fatalf("by_days toDelete = %v, want [test-1 v1]", names)
+		}
+	})
+
+	t.Run("by_days skips unparseable dates", func(t *testing.T) {
+		tags := []Tag{{Name: "bad", CreatedAt: "not-a-time"}}
+		if got := filterTags(tags, "by_days", 0, 30, time.UTC, nil, nil); len(got) != 0 {
+			t.Fatalf("by_days toDelete = %v, want empty", got)
+		}
+	})
+
+	t.Run("regex deletes matching unprotected tags", func(t *testing.T) {
+		tags := []Tag{
+			{Name: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
+			{Name: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
+			{Name: "test-protected", CreatedAt: "2024-04-01T00:00:00Z"},
+		}
+		got := filterTags(tags, "regex", 0, 0, time.UTC, protect, match)
+		var names []string
+		for _, tag := range got {
+			names = append(names, tag.Name)
+		}
+		if !reflect.DeepEqual(names, []string{"test-1"}) {
+			t.Fatalf("regex toDelete = %v, want [test-1]", names)
+		}
+	})
+}
+
+func TestRunDryRunListsCandidatesWithoutDeleting(t *testing.T) {
+	api := &runTestAPI{
+		releases: []Release{
+			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
+			{ID: 2, TagName: "v2", CreatedAt: "2024-02-01T00:00:00Z"},
+		},
+	}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "by_count", "1", "^$", "false", "true")
+	if err := run(io.Discard, io.Discard); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	if len(api.deleted) != 0 {
+		t.Fatalf("deleted = %v, want empty in dry-run", api.deleted)
+	}
+}
+
+func TestRunProtectedOnlyKeepsEverything(t *testing.T) {
+	api := &runTestAPI{
+		releases: []Release{{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"}},
+	}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "by_count", "0", `^v\d+$`, "false", "false")
+	if err := run(io.Discard, io.Discard); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	if len(api.deleted) != 0 {
+		t.Fatalf("deleted = %v, want empty when all protected", api.deleted)
+	}
+}
+
+func TestRunWithoutTagsOnlyChecksReleases(t *testing.T) {
+	api := &runTestAPI{}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "by_count", "0", "^$", "false", "false")
+	if err := run(io.Discard, io.Discard); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	if len(api.deleted) != 0 {
+		t.Fatalf("deleted = %v, want empty", api.deleted)
+	}
+}
+
+func TestRunInvalidProtectRegexFails(t *testing.T) {
+	api := &runTestAPI{}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "by_count", "0", "(", "false", "false")
+	err := run(io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "protect 正则非法") {
+		t.Fatalf("run() error = %v, want invalid protect regex error", err)
+	}
+}
+
+func TestRunInvalidMatchRegexFails(t *testing.T) {
+	api := &runTestAPI{}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "regex", "0", "^$", "false", "false")
+	t.Setenv("INPUT_REGEX", "(")
+	err := run(io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "regex 正则非法") {
+		t.Fatalf("run() error = %v, want invalid regex error", err)
+	}
+}
+
+func TestReadSettingsValidationErrors(t *testing.T) {
+	cases := []struct {
+		name        string
+		errContains string
+		setup       func(t *testing.T)
+	}{
+		{
+			name:        "missing token",
+			errContains: "缺少必要参数 token",
+			setup: func(t *testing.T) {
+				if err := os.Unsetenv("INPUT_TOKEN"); err != nil {
+					t.Fatalf("unset INPUT_TOKEN: %v", err)
+				}
+			},
+		},
+		{
+			name:        "missing slug",
+			errContains: "GITHUB_REPOSITORY",
+			setup: func(t *testing.T) {
+				if err := os.Unsetenv("GITHUB_REPOSITORY"); err != nil {
+					t.Fatalf("unset GITHUB_REPOSITORY: %v", err)
+				}
+			},
+		},
+		{
+			name:        "slug without slash",
+			errContains: "owner/repo",
+			setup:       func(t *testing.T) { t.Setenv("GITHUB_REPOSITORY", "acme") },
+		},
+		{
+			name:        "nested slug",
+			errContains: "owner/repo",
+			setup:       func(t *testing.T) { t.Setenv("GITHUB_REPOSITORY", "acme/app/sub") },
+		},
+		{
+			name:        "keep not a number",
+			errContains: "参数 keep 必须是非负整数",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_KEEP", "abc") },
+		},
+		{
+			name:        "keep negative",
+			errContains: "参数 keep 必须是非负整数",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_KEEP", "-1") },
+		},
+		{
+			name:        "days not a number",
+			errContains: "参数 days 必须是非负整数",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_DAYS", "xyz") },
+		},
+		{
+			name:        "unknown mode",
+			errContains: "参数 mode 必须是 by_count / by_days / regex",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_MODE", "nope") },
+		},
+		{
+			name:        "regex mode without regex",
+			errContains: "必须提供 regex",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_MODE", "regex") },
+		},
+		{
+			name:        "invalid delete_git_tag",
+			errContains: "delete_git_tag 必须是布尔值",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_DELETE_GIT_TAG", "yes-please") },
+		},
+		{
+			name:        "invalid dry_run",
+			errContains: "dry_run 必须是布尔值",
+			setup:       func(t *testing.T) { t.Setenv("INPUT_DRY_RUN", "maybe") },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearActionInputs(t)
+			setEmptyConfigFile(t)
+			t.Setenv("INPUT_TOKEN", "test-token")
+			t.Setenv("GITHUB_REPOSITORY", "acme/app")
+			tc.setup(t)
+
+			_, err := readSettings()
+			if err == nil || !strings.Contains(err.Error(), tc.errContains) {
+				t.Fatalf("readSettings() error = %v, want error containing %q", err, tc.errContains)
+			}
+		})
+	}
+}
+
+func TestFetchCommitCreatedAtPrefersCommitterDate(t *testing.T) {
+	var response string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		commit := map[string]any{}
+		switch response {
+		case "committer":
+			commit["committer"] = map[string]any{"date": "2024-01-01T00:00:00Z"}
+			commit["author"] = map[string]any{"date": "2023-01-01T00:00:00Z"}
+		case "author":
+			commit["author"] = map[string]any{"date": "2023-01-01T00:00:00Z"}
+		}
+		writeJSON(w, map[string]any{"commit": commit})
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, "test-token")
+
+	response = "committer"
+	got, err := fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1")
+	if err != nil || got != "2024-01-01T00:00:00Z" {
+		t.Fatalf("fetchCommitCreatedAt() = %q, %v; want committer date", got, err)
+	}
+
+	response = "author"
+	got, err = fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1")
+	if err != nil || got != "2023-01-01T00:00:00Z" {
+		t.Fatalf("fetchCommitCreatedAt() = %q, %v; want author date fallback", got, err)
+	}
+
+	response = "none"
+	if _, err = fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1"); err == nil || !strings.Contains(err.Error(), "缺少时间信息") {
+		t.Fatalf("fetchCommitCreatedAt() error = %v, want missing date error", err)
+	}
+}
+
+func TestPopulateTagCreatedAtRequiresCommitSHA(t *testing.T) {
+	client := newTestClient(t, "http://127.0.0.1:1", "test-token")
+	tags := []Tag{{Name: "v1"}}
+	err := populateTagCreatedAt(context.Background(), client, "acme", "app", tags, nil, time.UTC, nil)
+	if err == nil || !strings.Contains(err.Error(), "缺少 commit SHA") {
+		t.Fatalf("populateTagCreatedAt() error = %v, want missing commit SHA error", err)
+	}
+}
+
+func TestFetchAllReleasesReturnsAPIError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, "test-token")
+	if _, err := fetchAllReleases(context.Background(), client, "acme", "app"); err == nil {
+		t.Fatal("fetchAllReleases() error = nil, want API error")
+	}
+}
+
+func TestFetchAllTagsReturnsAPIError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, "test-token")
+	if _, err := fetchAllTags(context.Background(), client, "acme", "app"); err == nil {
+		t.Fatal("fetchAllTags() error = nil, want API error")
+	}
+}
+
+func TestFetchAllTagsPaginationError(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page == 1 {
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/app/tags?page=2>; rel="next"`, server.URL))
+		} else {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, []Tag{{Name: "v1", Commit: TagCommit{SHA: "sha1"}}})
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, "test-token")
+	if _, err := fetchAllTags(context.Background(), client, "acme", "app"); err == nil {
+		t.Fatal("fetchAllTags() error = nil, want pagination API error")
+	}
+}
+
+func TestFetchCommitCreatedAtReturnsAPIError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, "test-token")
+	if _, err := fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1"); err == nil {
+		t.Fatal("fetchCommitCreatedAt() error = nil, want API error")
+	}
+}
+
+func TestSecretStatus(t *testing.T) {
+	if got := secretStatus(""); got != "(未设置)" {
+		t.Fatalf("secretStatus(\"\") = %q, want (未设置)", got)
+	}
+	if got := secretStatus("secret"); got != "******" {
+		t.Fatalf("secretStatus(\"secret\") = %q, want ******", got)
+	}
+}
+
+func TestParseBoolStringInvalid(t *testing.T) {
+	_, err := parseBoolString("dry_run", "maybe")
+	if err == nil || !strings.Contains(err.Error(), "dry_run 必须是布尔值") {
+		t.Fatalf("parseBoolString() error = %v, want bool error", err)
 	}
 }
 

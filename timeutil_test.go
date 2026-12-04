@@ -37,6 +37,16 @@ func TestDisplayTimeUsesLocalTimezone(t *testing.T) {
 	}
 }
 
+func TestDisplayTimeFallbacks(t *testing.T) {
+	location := time.UTC
+	if got := displayTime("2024/01/02Txx:yy:zz", location); got != "2024/01/02" {
+		t.Fatalf("displayTime() = %q, want 2024/01/02", got)
+	}
+	if got := displayTime("short", location); got != "short" {
+		t.Fatalf("displayTime() = %q, want short", got)
+	}
+}
+
 func TestPrintTimeInfo(t *testing.T) {
 	t.Setenv("TZ", "Asia/Shanghai")
 	location, err := time.LoadLocation("Asia/Shanghai")

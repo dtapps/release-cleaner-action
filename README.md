@@ -257,6 +257,49 @@ cd release-cleaner-action
 go build -o cleanup .
 ```
 
+### 作为 Go 库使用
+
+核心清理逻辑位于 [pkg/cleaner](pkg/cleaner)，不读取 GitHub Actions 环境变量，也不加载配置文件；仓库、参数和 GitHub 客户端全部通过 `cleaner.Options` 传入，可以直接被其他 Go 程序引用。根包只有 [main.go](main.go) 和 [config.go](config.go) 两个源文件：[main.go](main.go) 负责时区准备、流程组装、输出与失败退出，[config.go](config.go) 负责环境变量和配置文件解析。
+
+```go
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/dtapps/release-cleaner-action/pkg/cleaner"
+	"github.com/google/go-github/v93/github"
+)
+
+func cleanup(ctx context.Context, token string) error {
+	client, err := github.NewClient(github.WithAuthToken(token))
+	if err != nil {
+		return err
+	}
+
+	result, err := cleaner.Run(ctx, cleaner.Options{
+		Client:    client,
+		Owner:     "dtapps",
+		Repo:      "release-cleaner-action",
+		Mode:      cleaner.ModeByCount, // 或 cleaner.ModeByDays / cleaner.ModeRegex
+		Keep:      5,
+		Protect:   `^(v\d+\.\d+\.\d+|latest|stable)$`,
+		DeleteTag: true,
+		DryRun:    true,
+		Location:  time.Local,
+		Output:    os.Stdout,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Release 删除 %d 个，Git Tag 删除 %d 个\n", result.ReleaseDeleted, result.TagDeleted)
+	return nil
+}
+```
+
+`Run` 返回的 `Result` 包含计划删除的版本和执行计数；`Protect` 留空表示不保护任何版本，`Keep` / `Days` 必须是非负整数。配置文件的读取与优先级合并仍由 Action 入口负责，库调用方可以自行决定参数来源。
+
 ### 本地测试
 
 Docker 镜像方式：

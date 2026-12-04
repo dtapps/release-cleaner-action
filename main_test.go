@@ -2,33 +2,26 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/go-github/v93/github"
+	"github.com/dtapps/release-cleaner-action/pkg/cleaner"
 )
 
 type runTestAPI struct {
-	releases   []Release
-	tags       []Tag
-	commits    map[string]string
-	fail       map[string]bool
-	failOnce   map[string]bool
-	deleted    []string
-	tagDELETEs int
+	releases []cleaner.Release
+	tags     []cleaner.Tag
+	commits  map[string]string
+	deleted  []string
 }
 
 func (api *runTestAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,27 +34,12 @@ func (api *runTestAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sha := strings.TrimPrefix(r.URL.Path, "/repos/acme/app/commits/")
 		writeJSON(w, map[string]any{"commit": map[string]any{"committer": map[string]any{"date": api.commits[sha]}}})
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/acme/app/git/refs/tags/"):
-		api.tagDELETEs++
-		api.delete(w, "tag:"+strings.TrimPrefix(r.URL.Path, "/repos/acme/app/git/refs/tags/"))
+		api.deleted = append(api.deleted, "tag:"+strings.TrimPrefix(r.URL.Path, "/repos/acme/app/git/refs/tags/"))
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/acme/app/releases/"):
-		api.delete(w, "release:"+strings.TrimPrefix(r.URL.Path, "/repos/acme/app/releases/"))
+		api.deleted = append(api.deleted, "release:"+strings.TrimPrefix(r.URL.Path, "/repos/acme/app/releases/"))
 	default:
 		http.NotFound(w, r)
 	}
-}
-
-func (api *runTestAPI) delete(w http.ResponseWriter, key string) {
-	api.deleted = append(api.deleted, key)
-	if api.fail[key] {
-		http.Error(w, "delete failed", http.StatusInternalServerError)
-		return
-	}
-	if api.failOnce[key] {
-		delete(api.failOnce, key)
-		http.Error(w, "delete failed once", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func newRunTestServer(t *testing.T, api *runTestAPI) *httptest.Server {
@@ -69,13 +47,6 @@ func newRunTestServer(t *testing.T, api *runTestAPI) *httptest.Server {
 	server := httptest.NewServer(api)
 	t.Cleanup(server.Close)
 	return server
-}
-
-func disableTagDeleteRetryDelay(t *testing.T) {
-	t.Helper()
-	origDelay := tagDeleteRetryDelay
-	tagDeleteRetryDelay = 0
-	t.Cleanup(func() { tagDeleteRetryDelay = origDelay })
 }
 
 func assertDeleted(t *testing.T, got, want []string) {
@@ -134,19 +105,20 @@ func TestPrintSettings(t *testing.T) {
 	}
 }
 
-func TestRunCleansReleasesAndTagsIndependentlyWhenCountsDiffer(t *testing.T) {
+// TestRunCleansFromEnvironment 验证 Action 环境变量能正确传入 cleaner 并完成删除。
+func TestRunCleansFromEnvironment(t *testing.T) {
 	api := &runTestAPI{
-		releases: []Release{
+		releases: []cleaner.Release{
 			{ID: 1, TagName: "v1.0.0", CreatedAt: "2024-01-01T00:00:00Z"},
 			{ID: 2, TagName: "v2.0.0", CreatedAt: "2024-02-01T00:00:00Z"},
 			{ID: 3, TagName: "v3.0.0", CreatedAt: "2024-03-01T00:00:00Z"},
 		},
-		tags: []Tag{
-			{Name: "v1.0.0", Commit: TagCommit{SHA: "sha1"}},
-			{Name: "v2.0.0", Commit: TagCommit{SHA: "sha2"}},
-			{Name: "v3.0.0", Commit: TagCommit{SHA: "sha3"}},
-			{Name: "v4.0.0", Commit: TagCommit{SHA: "sha4"}},
-			{Name: "v5.0.0", Commit: TagCommit{SHA: "sha5"}},
+		tags: []cleaner.Tag{
+			{Name: "v1.0.0", Commit: cleaner.TagCommit{SHA: "sha1"}},
+			{Name: "v2.0.0", Commit: cleaner.TagCommit{SHA: "sha2"}},
+			{Name: "v3.0.0", Commit: cleaner.TagCommit{SHA: "sha3"}},
+			{Name: "v4.0.0", Commit: cleaner.TagCommit{SHA: "sha4"}},
+			{Name: "v5.0.0", Commit: cleaner.TagCommit{SHA: "sha5"}},
 		},
 		commits: map[string]string{
 			"sha4": "2024-04-01T00:00:00Z",
@@ -170,246 +142,10 @@ func TestRunCleansReleasesAndTagsIndependentlyWhenCountsDiffer(t *testing.T) {
 	})
 }
 
-func TestRunCleansOrphanTagsWhenNoReleases(t *testing.T) {
+// TestRunDryRunFromEnvironment 验证环境变量 dry_run 能阻止真实删除。
+func TestRunDryRunFromEnvironment(t *testing.T) {
 	api := &runTestAPI{
-		tags: []Tag{
-			{Name: "v1.0.0", Commit: TagCommit{SHA: "sha1"}},
-			{Name: "v2.0.0", Commit: TagCommit{SHA: "sha2"}},
-			{Name: "v3.0.0", Commit: TagCommit{SHA: "sha3"}},
-		},
-		commits: map[string]string{
-			"sha1": "2024-01-01T00:00:00Z",
-			"sha2": "2024-02-01T00:00:00Z",
-			"sha3": "2024-03-01T00:00:00Z",
-		},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "1", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-
-	assertDeleted(t, api.deleted, []string{
-		"tag:v1.0.0",
-		"tag:v2.0.0",
-	})
-}
-
-func TestRunCleansReleasesWhenNoTags(t *testing.T) {
-	api := &runTestAPI{
-		releases: []Release{
-			{ID: 1, TagName: "v1.0.0", CreatedAt: "2024-01-01T00:00:00Z"},
-			{ID: 2, TagName: "v2.0.0", CreatedAt: "2024-02-01T00:00:00Z"},
-			{ID: 3, TagName: "v3.0.0", CreatedAt: "2024-03-01T00:00:00Z"},
-		},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "1", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-
-	assertDeleted(t, api.deleted, []string{
-		"release:1",
-		"release:2",
-	})
-}
-
-func TestRunSkipsTagWhenSameNameReleaseDeleteFails(t *testing.T) {
-	api := &runTestAPI{
-		releases: []Release{{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"}},
-		tags:     []Tag{{Name: "v1", Commit: TagCommit{SHA: "sha1"}}},
-		commits:  map[string]string{"sha1": "2024-01-01T00:00:00Z"},
-		fail:     map[string]bool{"release:1": true},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err == nil {
-		t.Fatal("run() error = nil, want deletion failure")
-	}
-
-	assertDeleted(t, api.deleted, []string{"release:1"})
-	if api.tagDELETEs != 0 {
-		t.Fatalf("tag DELETE requests = %d, want 0 (skipped)", api.tagDELETEs)
-	}
-}
-
-func TestRunReleaseFailureDoesNotBlockUnrelatedTag(t *testing.T) {
-	api := &runTestAPI{
-		releases: []Release{{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"}},
-		tags:     []Tag{{Name: "orphan", Commit: TagCommit{SHA: "sha1"}}},
-		commits:  map[string]string{"sha1": "2023-01-01T00:00:00Z"},
-		fail:     map[string]bool{"release:1": true},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err == nil {
-		t.Fatal("run() error = nil, want deletion failure")
-	}
-
-	assertDeleted(t, api.deleted, []string{"release:1", "tag:orphan"})
-}
-
-func TestRunRetriesTagDeleteAfterReleaseDeleted(t *testing.T) {
-	disableTagDeleteRetryDelay(t)
-
-	api := &runTestAPI{
-		releases: []Release{{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"}},
-		tags:     []Tag{{Name: "v1", Commit: TagCommit{SHA: "sha1"}}},
-		commits:  map[string]string{"sha1": "2024-01-01T00:00:00Z"},
-		failOnce: map[string]bool{"tag:v1": true},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-
-	assertDeleted(t, api.deleted, []string{"release:1", "tag:v1", "tag:v1"})
-	if api.tagDELETEs != 2 {
-		t.Fatalf("tag DELETE requests = %d, want 2 (initial + 1 retry)", api.tagDELETEs)
-	}
-}
-
-func TestRunTagDeletionFailureIsReported(t *testing.T) {
-	disableTagDeleteRetryDelay(t)
-
-	api := &runTestAPI{
-		releases: []Release{{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"}},
-		tags:     []Tag{{Name: "v1", Commit: TagCommit{SHA: "sha1"}}},
-		commits:  map[string]string{"sha1": "2024-01-01T00:00:00Z"},
-		fail:     map[string]bool{"tag:v1": true},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err == nil {
-		t.Fatal("run() error = nil, want deletion failure")
-	}
-
-	assertDeleted(t, api.deleted, []string{"release:1", "tag:v1", "tag:v1", "tag:v1"})
-	if api.tagDELETEs != 1+tagDeleteRetries {
-		t.Fatalf("tag DELETE requests = %d, want %d (1 initial + %d retries)", api.tagDELETEs, 1+tagDeleteRetries, tagDeleteRetries)
-	}
-}
-
-func TestRunDoesNotRetryOrphanTagDelete(t *testing.T) {
-	disableTagDeleteRetryDelay(t)
-
-	api := &runTestAPI{
-		tags:    []Tag{{Name: "orphan", Commit: TagCommit{SHA: "sha1"}}},
-		commits: map[string]string{"sha1": "2023-01-01T00:00:00Z"},
-		fail:    map[string]bool{"tag:orphan": true},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", "^$", "true", "false")
-	if err := run(io.Discard, io.Discard); err == nil {
-		t.Fatal("run() error = nil, want deletion failure")
-	}
-
-	assertDeleted(t, api.deleted, []string{"tag:orphan"})
-	if api.tagDELETEs != 1 {
-		t.Fatalf("tag DELETE requests = %d, want 1 (no retry for orphan tag)", api.tagDELETEs)
-	}
-}
-
-func TestFilterReleasesByDaysAndRegex(t *testing.T) {
-	protect := regexp.MustCompile(`^(v2|test-protected)$`)
-	match := regexp.MustCompile(`^test-`)
-
-	t.Run("by_days deletes unprotected releases older than cutoff", func(t *testing.T) {
-		releases := []Release{
-			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
-			{ID: 2, TagName: "v2", CreatedAt: "2020-01-01T00:00:00Z"},
-			{ID: 3, TagName: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
-		}
-		got := filterReleases(releases, "by_days", 0, 30, time.UTC, protect, nil)
-		var names []string
-		for _, rel := range got {
-			names = append(names, rel.TagName)
-		}
-		if !reflect.DeepEqual(names, []string{"test-1", "v1"}) {
-			t.Fatalf("by_days toDelete = %v, want [test-1 v1]", names)
-		}
-	})
-
-	t.Run("by_days skips unparseable dates", func(t *testing.T) {
-		releases := []Release{{ID: 1, TagName: "bad", CreatedAt: "not-a-time"}}
-		if got := filterReleases(releases, "by_days", 0, 30, time.UTC, nil, nil); len(got) != 0 {
-			t.Fatalf("by_days toDelete = %v, want empty", got)
-		}
-	})
-
-	t.Run("regex deletes matching unprotected releases", func(t *testing.T) {
-		releases := []Release{
-			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
-			{ID: 2, TagName: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
-			{ID: 3, TagName: "test-protected", CreatedAt: "2024-04-01T00:00:00Z"},
-		}
-		got := filterReleases(releases, "regex", 0, 0, time.UTC, protect, match)
-		var names []string
-		for _, rel := range got {
-			names = append(names, rel.TagName)
-		}
-		if !reflect.DeepEqual(names, []string{"test-1"}) {
-			t.Fatalf("regex toDelete = %v, want [test-1]", names)
-		}
-	})
-}
-
-func TestFilterTagsByDaysAndRegex(t *testing.T) {
-	protect := regexp.MustCompile(`^(v2|test-protected)$`)
-	match := regexp.MustCompile(`^test-`)
-
-	t.Run("by_days deletes unprotected tags older than cutoff", func(t *testing.T) {
-		tags := []Tag{
-			{Name: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
-			{Name: "v2", CreatedAt: "2020-01-01T00:00:00Z"},
-			{Name: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
-		}
-		got := filterTags(tags, "by_days", 0, 30, time.UTC, protect, nil)
-		var names []string
-		for _, tag := range got {
-			names = append(names, tag.Name)
-		}
-		if !reflect.DeepEqual(names, []string{"test-1", "v1"}) {
-			t.Fatalf("by_days toDelete = %v, want [test-1 v1]", names)
-		}
-	})
-
-	t.Run("by_days skips unparseable dates", func(t *testing.T) {
-		tags := []Tag{{Name: "bad", CreatedAt: "not-a-time"}}
-		if got := filterTags(tags, "by_days", 0, 30, time.UTC, nil, nil); len(got) != 0 {
-			t.Fatalf("by_days toDelete = %v, want empty", got)
-		}
-	})
-
-	t.Run("regex deletes matching unprotected tags", func(t *testing.T) {
-		tags := []Tag{
-			{Name: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
-			{Name: "test-1", CreatedAt: "2024-03-01T00:00:00Z"},
-			{Name: "test-protected", CreatedAt: "2024-04-01T00:00:00Z"},
-		}
-		got := filterTags(tags, "regex", 0, 0, time.UTC, protect, match)
-		var names []string
-		for _, tag := range got {
-			names = append(names, tag.Name)
-		}
-		if !reflect.DeepEqual(names, []string{"test-1"}) {
-			t.Fatalf("regex toDelete = %v, want [test-1]", names)
-		}
-	})
-}
-
-func TestRunDryRunListsCandidatesWithoutDeleting(t *testing.T) {
-	api := &runTestAPI{
-		releases: []Release{
+		releases: []cleaner.Release{
 			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
 			{ID: 2, TagName: "v2", CreatedAt: "2024-02-01T00:00:00Z"},
 		},
@@ -425,34 +161,6 @@ func TestRunDryRunListsCandidatesWithoutDeleting(t *testing.T) {
 	}
 }
 
-func TestRunProtectedOnlyKeepsEverything(t *testing.T) {
-	api := &runTestAPI{
-		releases: []Release{{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"}},
-	}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", `^v\d+$`, "false", "false")
-	if err := run(io.Discard, io.Discard); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-	if len(api.deleted) != 0 {
-		t.Fatalf("deleted = %v, want empty when all protected", api.deleted)
-	}
-}
-
-func TestRunWithoutTagsOnlyChecksReleases(t *testing.T) {
-	api := &runTestAPI{}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "by_count", "0", "^$", "false", "false")
-	if err := run(io.Discard, io.Discard); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-	if len(api.deleted) != 0 {
-		t.Fatalf("deleted = %v, want empty", api.deleted)
-	}
-}
-
 func TestRunInvalidProtectRegexFails(t *testing.T) {
 	api := &runTestAPI{}
 	server := newRunTestServer(t, api)
@@ -461,18 +169,6 @@ func TestRunInvalidProtectRegexFails(t *testing.T) {
 	err := run(io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "protect 正则非法") {
 		t.Fatalf("run() error = %v, want invalid protect regex error", err)
-	}
-}
-
-func TestRunInvalidMatchRegexFails(t *testing.T) {
-	api := &runTestAPI{}
-	server := newRunTestServer(t, api)
-
-	setRunEnv(t, server.URL, "regex", "0", "^$", "false", "false")
-	t.Setenv("INPUT_REGEX", "(")
-	err := run(io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "regex 正则非法") {
-		t.Fatalf("run() error = %v, want invalid regex error", err)
 	}
 }
 
@@ -563,106 +259,6 @@ func TestReadSettingsValidationErrors(t *testing.T) {
 	}
 }
 
-func TestFetchCommitCreatedAtPrefersCommitterDate(t *testing.T) {
-	var response string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		commit := map[string]any{}
-		switch response {
-		case "committer":
-			commit["committer"] = map[string]any{"date": "2024-01-01T00:00:00Z"}
-			commit["author"] = map[string]any{"date": "2023-01-01T00:00:00Z"}
-		case "author":
-			commit["author"] = map[string]any{"date": "2023-01-01T00:00:00Z"}
-		}
-		writeJSON(w, map[string]any{"commit": commit})
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, server.URL, "test-token")
-
-	response = "committer"
-	got, err := fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1")
-	if err != nil || got != "2024-01-01T00:00:00Z" {
-		t.Fatalf("fetchCommitCreatedAt() = %q, %v; want committer date", got, err)
-	}
-
-	response = "author"
-	got, err = fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1")
-	if err != nil || got != "2023-01-01T00:00:00Z" {
-		t.Fatalf("fetchCommitCreatedAt() = %q, %v; want author date fallback", got, err)
-	}
-
-	response = "none"
-	if _, err = fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1"); err == nil || !strings.Contains(err.Error(), "缺少时间信息") {
-		t.Fatalf("fetchCommitCreatedAt() error = %v, want missing date error", err)
-	}
-}
-
-func TestPopulateTagCreatedAtRequiresCommitSHA(t *testing.T) {
-	client := newTestClient(t, "http://127.0.0.1:1", "test-token")
-	tags := []Tag{{Name: "v1"}}
-	err := populateTagCreatedAt(context.Background(), client, "acme", "app", tags, nil, time.UTC, nil)
-	if err == nil || !strings.Contains(err.Error(), "缺少 commit SHA") {
-		t.Fatalf("populateTagCreatedAt() error = %v, want missing commit SHA error", err)
-	}
-}
-
-func TestFetchAllReleasesReturnsAPIError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, server.URL, "test-token")
-	if _, err := fetchAllReleases(context.Background(), client, "acme", "app"); err == nil {
-		t.Fatal("fetchAllReleases() error = nil, want API error")
-	}
-}
-
-func TestFetchAllTagsReturnsAPIError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, server.URL, "test-token")
-	if _, err := fetchAllTags(context.Background(), client, "acme", "app"); err == nil {
-		t.Fatal("fetchAllTags() error = nil, want API error")
-	}
-}
-
-func TestFetchAllTagsPaginationError(t *testing.T) {
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if page == 1 {
-			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/app/tags?page=2>; rel="next"`, server.URL))
-		} else {
-			http.Error(w, "boom", http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, []Tag{{Name: "v1", Commit: TagCommit{SHA: "sha1"}}})
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, server.URL, "test-token")
-	if _, err := fetchAllTags(context.Background(), client, "acme", "app"); err == nil {
-		t.Fatal("fetchAllTags() error = nil, want pagination API error")
-	}
-}
-
-func TestFetchCommitCreatedAtReturnsAPIError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, server.URL, "test-token")
-	if _, err := fetchCommitCreatedAt(context.Background(), client, "acme", "app", "sha1"); err == nil {
-		t.Fatal("fetchCommitCreatedAt() error = nil, want API error")
-	}
-}
-
 func TestSecretStatus(t *testing.T) {
 	if got := secretStatus(""); got != "(未设置)" {
 		t.Fatalf("secretStatus(\"\") = %q, want (未设置)", got)
@@ -679,66 +275,48 @@ func TestParseBoolStringInvalid(t *testing.T) {
 	}
 }
 
-func TestFetchAllReleasesFollowsPaginationAndAuthenticates(t *testing.T) {
-	var pages []string
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
-			t.Errorf("Authorization = %q", got)
-		}
-		if got := r.Header.Get("Accept"); got != "application/vnd.github.v3+json" {
-			t.Errorf("Accept = %q", got)
-		}
-		if got := r.Header.Get("X-GitHub-Api-Version"); got == "" {
-			t.Error("missing X-GitHub-Api-Version")
-		}
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		pages = append(pages, r.URL.Query().Get("page"))
-		if page < 3 {
-			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/app/releases?page=%d>; rel="next"`, server.URL, page+1))
-		}
-		writeJSON(w, []Release{{ID: int64(page), TagName: "v1.0.0", CreatedAt: "2024-01-01T00:00:00Z"}})
-	}))
-	defer server.Close()
+func TestLocalLocationUsesTimezoneOrFallsBackToUTC(t *testing.T) {
+	t.Setenv("TZ", "Asia/Shanghai")
+	if got := localLocation().String(); got != "Asia/Shanghai" {
+		t.Fatalf("localLocation() = %q", got)
+	}
 
-	client := newTestClient(t, server.URL, "test-token")
-	releases, err := fetchAllReleases(context.Background(), client, "acme", "app")
-	if err != nil {
-		t.Fatalf("fetchAllReleases() error = %v", err)
+	t.Setenv("TZ", "UTC")
+	if got := localLocation(); got != time.UTC {
+		t.Fatalf("localLocation() = %q, want UTC", got)
 	}
-	if len(releases) != 3 || releases[0].ID != 1 || releases[2].ID != 3 {
-		t.Fatalf("releases = %+v", releases)
-	}
-	if !reflect.DeepEqual(pages, []string{"1", "2", "3"}) {
-		t.Fatalf("pages = %v", pages)
+
+	t.Setenv("TZ", "Invalid/Timezone")
+	if got := localLocation(); got != time.UTC {
+		t.Fatalf("localLocation() = %q, want UTC", got)
 	}
 }
 
-func TestDeleteGitTagPreservesSlashesInTagName(t *testing.T) {
-	var deleted string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		deleted = r.URL.EscapedPath()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, server.URL, "test-token")
-	if err := deleteGitTag(context.Background(), client, "acme", "app", "release/v1.0.0"); err != nil {
-		t.Fatalf("deleteGitTag() error = %v", err)
-	}
-	want := "/repos/acme/app/git/refs/tags/release/v1.0.0"
-	if deleted != want {
-		t.Fatalf("deleted path = %q, want %q", deleted, want)
-	}
-}
-
-func newTestClient(t *testing.T, apiURL, token string) *github.Client {
-	t.Helper()
-	client, err := github.NewClient(github.WithAuthToken(token), github.WithURLs(&apiURL, nil))
+func TestPrintTimeInfo(t *testing.T) {
+	t.Setenv("TZ", "Asia/Shanghai")
+	location, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
-		t.Fatalf("NewClient() error = %v", err)
+		t.Fatal(err)
 	}
-	return client
+
+	before := time.Now().In(location).Add(-time.Second)
+	var output bytes.Buffer
+	printTimeInfo(&output)
+	after := time.Now().In(location).Add(time.Second)
+
+	const prefix = "当前时间: "
+	const suffix = "，时区: Asia/Shanghai (+08:00)"
+	line := strings.TrimSpace(output.String())
+	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) {
+		t.Fatalf("output = %q, want current time and Asia/Shanghai (+08:00)", output.String())
+	}
+	printed, err := time.ParseInLocation(time.DateTime, strings.TrimSuffix(strings.TrimPrefix(line, prefix), suffix), location)
+	if err != nil {
+		t.Fatalf("parse printed time %q: %v", line, err)
+	}
+	if printed.Before(before) || printed.After(after) {
+		t.Fatalf("printed time = %s, want between %s and %s", printed, before, after)
+	}
 }
 
 func setRunEnv(t *testing.T, apiURL, mode, keep, protect, deleteTag, dryRun string) {
@@ -769,18 +347,4 @@ func setEmptyConfigFile(t *testing.T) {
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)
-}
-
-func Example_filterTags() {
-	tags := []Tag{
-		{Name: "v1.0.0", CreatedAt: "2024-01-01T00:00:00Z"},
-		{Name: "v2.0.0", CreatedAt: "2024-02-01T00:00:00Z"},
-		{Name: "v3.0.0", CreatedAt: "2024-03-01T00:00:00Z"},
-	}
-	for _, tag := range filterTags(tags, "by_count", 1, 0, time.UTC, nil, nil) {
-		fmt.Println(tag.Name)
-	}
-	// Output:
-	// v2.0.0
-	// v1.0.0
 }

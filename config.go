@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/dtapps/release-cleaner-action/pkg/cleaner"
 	"gopkg.in/yaml.v3"
 )
 
@@ -116,4 +118,139 @@ func parseBoolString(name, value string) (bool, error) {
 		return false, fmt.Errorf("参数 %s 必须是布尔值，当前值: %q", name, value)
 	}
 	return parsed, nil
+}
+
+// settings 汇总一次运行解析后的全部入参。
+type settings struct {
+	mode           string
+	keep           int
+	days           int
+	regexPattern   string
+	protectPattern string
+	deleteTag      bool
+	dryRun         bool
+	configFile     string
+	apiEndpoint    string
+	token          string
+	slug           string
+	sources        map[string]string
+}
+
+// readSettings 读取 Action 入参与配置文件，按 with 参数 > mode 配置 > 全局配置 > 默认值 的优先级合并并校验。
+func readSettings() (settings, error) {
+	s := settings{sources: map[string]string{}}
+	var errs []string
+
+	s.apiEndpoint = strings.TrimRight(getEnv("GITHUB_API_URL", "https://api.github.com"), "/")
+	s.token = getEnv("INPUT_TOKEN", os.Getenv("GITHUB_TOKEN"))
+	s.slug = os.Getenv("GITHUB_REPOSITORY")
+
+	s.configFile = getEnv("INPUT_CONFIG_FILE", defaultConfigPath)
+	if _, ok := lookupEnvNonEmpty("INPUT_CONFIG_FILE"); ok {
+		s.sources["config_file"] = "ci"
+	} else {
+		s.sources["config_file"] = "默认值"
+	}
+	cfgFile, err := loadConfigFile(s.configFile, s.sources["config_file"] == "ci")
+	if err != nil {
+		return settings{}, err
+	}
+
+	s.mode = getEnv("INPUT_MODE", cleaner.ModeByCount)
+	if _, ok := lookupEnvNonEmpty("INPUT_MODE"); ok {
+		s.sources["mode"] = "ci"
+	} else {
+		s.sources["mode"] = "默认值"
+	}
+	for name := range cfgFile.Modes {
+		switch name {
+		case cleaner.ModeByCount, cleaner.ModeByDays, cleaner.ModeRegex:
+		default:
+			errs = append(errs, fmt.Sprintf("配置文件 modes 包含未知模式 %q（仅支持 by_count / by_days / regex）", name))
+		}
+	}
+	modeSection := cfgFile.Modes[s.mode]
+
+	var keepValue, daysValue, deleteTagValue, dryRunValue string
+	keepValue, s.sources["keep"] = resolveParam("INPUT_KEEP", "5", modeSection.keepString(), cfgFile.keepString())
+	daysValue, s.sources["days"] = resolveParam("INPUT_DAYS", "30", modeSection.daysString(), cfgFile.daysString())
+	s.regexPattern, s.sources["regex"] = resolveParam("INPUT_REGEX", "", modeSection.regexString(), cfgFile.regexString())
+	s.protectPattern, s.sources["protect"] = resolveParam("INPUT_PROTECT", `^(v\d+\.\d+\.\d+|latest|stable)$`, modeSection.protectString(), cfgFile.protectString())
+	deleteTagValue, s.sources["delete_git_tag"] = resolveParam("INPUT_DELETE_GIT_TAG", "false", modeSection.deleteTagString(), cfgFile.deleteTagString())
+	dryRunValue, s.sources["dry_run"] = resolveParam("INPUT_DRY_RUN", "true", modeSection.dryRunString(), cfgFile.dryRunString())
+
+	keep, keepErr := strconv.Atoi(keepValue)
+	days, daysErr := strconv.Atoi(daysValue)
+	deleteTag, deleteTagErr := parseBoolString("delete_git_tag", deleteTagValue)
+	dryRun, dryRunErr := parseBoolString("dry_run", dryRunValue)
+
+	if s.token == "" {
+		errs = append(errs, "缺少必要参数 token（GitHub Actions 中通过 with.token 传入，默认为 github.token）")
+	}
+	if s.slug == "" {
+		errs = append(errs, "缺少必要环境变量 GITHUB_REPOSITORY（GitHub Actions 自动注入）")
+	}
+	owner, repo, validSlug := strings.Cut(s.slug, "/")
+	if !validSlug || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		errs = append(errs, fmt.Sprintf("环境变量 GITHUB_REPOSITORY 必须是 owner/repo 格式，当前值: %q", s.slug))
+	}
+	if keepErr != nil || keep < 0 {
+		errs = append(errs, fmt.Sprintf("参数 keep 必须是非负整数，当前值: %q", keepValue))
+	}
+	if daysErr != nil || days < 0 {
+		errs = append(errs, fmt.Sprintf("参数 days 必须是非负整数，当前值: %q", daysValue))
+	}
+	switch s.mode {
+	case cleaner.ModeByCount, cleaner.ModeByDays, cleaner.ModeRegex:
+	default:
+		errs = append(errs, fmt.Sprintf("参数 mode 必须是 by_count / by_days / regex，当前值: %q", s.mode))
+	}
+	if s.mode == cleaner.ModeRegex && s.regexPattern == "" {
+		errs = append(errs, "参数 mode=regex 时必须提供 regex")
+	}
+	if deleteTagErr != nil {
+		errs = append(errs, deleteTagErr.Error())
+	}
+	if dryRunErr != nil {
+		errs = append(errs, dryRunErr.Error())
+	}
+
+	if len(errs) > 0 {
+		return settings{}, fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
+	}
+
+	s.keep, s.days, s.deleteTag, s.dryRun = keep, days, deleteTag, dryRun
+	return s, nil
+}
+
+// printSettings 在开始执行前打印解析后的输入参数，便于排查流水线配置。
+func printSettings(w io.Writer, s settings) {
+	_, _ = fmt.Fprintln(w, "输入参数:")
+	_, _ = fmt.Fprintf(w, "  config_file=%s（配置文件，%s）\n", s.configFile, s.sources["config_file"])
+	_, _ = fmt.Fprintf(w, "  mode=%s（清理模式，%s）\n", s.mode, s.sources["mode"])
+	_, _ = fmt.Fprintf(w, "  keep=%d（保留数量，%s）\n", s.keep, s.sources["keep"])
+	_, _ = fmt.Fprintf(w, "  days=%d（保留天数，%s）\n", s.days, s.sources["days"])
+	_, _ = fmt.Fprintf(w, "  regex=%s（删除匹配正则，%s）\n", s.regexPattern, s.sources["regex"])
+	_, _ = fmt.Fprintf(w, "  protect=%s（保护名单正则，%s）\n", s.protectPattern, s.sources["protect"])
+	_, _ = fmt.Fprintf(w, "  delete_git_tag=%t（是否清理 Git Tag，%s）\n", s.deleteTag, s.sources["delete_git_tag"])
+	_, _ = fmt.Fprintf(w, "  dry_run=%t（预演模式，%s）\n", s.dryRun, s.sources["dry_run"])
+	_, _ = fmt.Fprintf(w, "  api_endpoint=%s（API 地址）\n", s.apiEndpoint)
+	_, _ = fmt.Fprintf(w, "  repository=%s（目标仓库）\n", s.slug)
+	_, _ = fmt.Fprintf(w, "  token=%s（访问令牌）\n", secretStatus(s.token))
+}
+
+// secretStatus 只暴露敏感值是否已设置。
+func secretStatus(value string) string {
+	if value == "" {
+		return "(未设置)"
+	}
+	return "******"
+}
+
+// getEnv 读取环境变量，值为空时返回默认值。
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }

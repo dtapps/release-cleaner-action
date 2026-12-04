@@ -26,6 +26,10 @@ description: "帮助用户在 GitHub Actions 中直接配置 dtapps/release-clea
 
 只处理 Action 配置和使用，不涉及源码构建或插件开发。生产环境建议将 `@main` 替换为已验证的版本 Tag 或 commit SHA。
 
+## Go 库引用
+
+本 skill 只覆盖 Action 的配置与使用。如果需要在自有 Go 项目中直接调用清理逻辑，改用 `github.com/dtapps/release-cleaner-action/pkg/cleaner` 的 `cleaner.Run`；参数与 Action 的 `mode` / `keep` / `days` / `regex` / `protect` / `delete_git_tag` / `dry_run` 一一对应，详见 README 的「作为 Go 库使用」。
+
 ## 配置前确认
 
 - 确认目标仓库和要清理的 Release 范围。

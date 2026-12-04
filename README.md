@@ -81,15 +81,16 @@ jobs:
 
 > 与 CNB 版参数一一对应，仅将 `settings:` 改为 `with:`。
 
-| 参数             | 类型    | 默认值     | 说明                                                        |
-|------------------|---------|------------|-------------------------------------------------------------|
-| `mode`           | string  | `by_count` | 清理模式：`by_count` / `by_days` / `regex`                  |
-| `keep`           | number  | `5`        | `by_count` 模式下保留最近多少个版本，必须是非负整数         |
-| `days`           | number  | `30`       | `by_days` 模式下保留多少天内的版本，必须是非负整数          |
-| `regex`          | string  | `""`       | `regex` 模式下匹配要删除的版本名正则，模式为 `regex` 时必填 |
-| `protect`        | string  | 见下方     | 保护名单正则，匹配的版本不会被删除                          |
-| `delete_git_tag` | boolean | `false`    | 是否按相同规则独立清理 Git Tag（不可恢复）                  |
-| `dry_run`        | boolean | `true`     | 预演模式，只列出不执行删除                                  |
+| 参数             | 类型    | 默认值                        | 说明                                                                  |
+|------------------|---------|-------------------------------|-----------------------------------------------------------------------|
+| `mode`           | string  | `by_count`                    | 清理模式：`by_count` / `by_days` / `regex`                            |
+| `config_file`    | string  | `.github/release-cleaner.yml` | YAML 配置文件路径，文件不存在且未显式指定时忽略，详见下方「配置文件」 |
+| `keep`           | number  | `5`                           | `by_count` 模式下保留最近多少个版本，必须是非负整数                   |
+| `days`           | number  | `30`                          | `by_days` 模式下保留多少天内的版本，必须是非负整数                    |
+| `regex`          | string  | `""`                          | `regex` 模式下匹配要删除的版本名正则，模式为 `regex` 时必填           |
+| `protect`        | string  | 见下方                        | 保护名单正则，匹配的版本不会被删除                                    |
+| `delete_git_tag` | boolean | `false`                       | 是否按相同规则独立清理 Git Tag（不可恢复）                            |
+| `dry_run`        | boolean | `true`                        | 预演模式，只列出不执行删除                                            |
 
 GitHub 平台额外提供一个 `token` 参数，默认值为 `${{ github.token }}`，一般无需显式传入；如需使用 PAT 或其他 Token，可通过 `with.token` 覆盖。
 
@@ -99,6 +100,35 @@ GitHub 平台额外提供一个 `token` 参数，默认值为 `${{ github.token 
 with:
   protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
 ```
+
+## 配置文件
+
+除 `with` 参数外，还可以用 YAML 配置文件管理参数。支持全局配置和按 `mode` 细分的配置，`modes` 中的同名参数会覆盖全局配置：
+
+```yaml
+# 全局配置（对所有模式生效）
+protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+delete_git_tag: false
+dry_run: true
+
+# 按 mode 细分的配置（覆盖全局配置）
+modes:
+  by_count:
+    keep: 3
+  by_days:
+    days: 90
+  regex:
+    regex: '^test-'
+```
+
+参数优先级从高到低：
+
+1. Action `with` 参数
+2. 配置文件中 `modes` 下当前模式的配置
+3. 配置文件中的全局配置
+4. 内置默认值
+
+默认读取 `.github/release-cleaner.yml`，可用 `config_file` 指定其他路径；显式指定的文件不存在会直接报错，默认路径不存在则忽略。未知字段和未知模式名会被拒绝，避免拼写错误静默失效。根目录提供了三个示例：[release-cleaner.example.by-count.yml](release-cleaner.example.by-count.yml)、[release-cleaner.example.by-days.yml](release-cleaner.example.by-days.yml)、[release-cleaner.example.regex.yml](release-cleaner.example.regex.yml)。
 
 ## 清理模式详解
 
@@ -142,7 +172,7 @@ with:
 
 ## 输出
 
-运行开始前会把解析后的输入参数打印到标准错误输出，便于核对流水线注入的配置；`token` 只显示是否已设置，不回显内容。
+运行开始前会把解析后的输入参数（含每个参数的来源：ci / mode 配置 / 全局配置 / 默认值）打印到标准错误输出，便于核对优先级是否生效；`token` 只显示是否已设置（`******`），不回显内容。
 
 ## 安全建议
 

@@ -36,17 +36,20 @@ type TagCommit struct {
 	SHA string `json:"sha"`
 }
 
-type inputParams struct {
-	repository  string
-	apiEndpoint string
-	tokenSet    bool
-	mode        string
-	keep        int
-	days        int
-	regex       string
-	protect     string
-	deleteTag   bool
-	dryRun      bool
+// settings 汇总一次运行解析后的全部入参。
+type settings struct {
+	mode           string
+	keep           int
+	days           int
+	regexPattern   string
+	protectPattern string
+	deleteTag      bool
+	dryRun         bool
+	configFile     string
+	apiEndpoint    string
+	token          string
+	slug           string
+	sources        map[string]string
 }
 
 // main 启动清理任务，并在失败时输出错误并退出。
@@ -58,43 +61,76 @@ func main() {
 	}
 }
 
-// run 校验参数，筛选并清理 Release 与可选的 Git Tag。
-func run(stdout, stderr io.Writer) error {
-	apiEndpoint := strings.TrimRight(getEnv("GITHUB_API_URL", "https://api.github.com"), "/")
-	token := getEnv("INPUT_TOKEN", os.Getenv("GITHUB_TOKEN"))
-	slug := os.Getenv("GITHUB_REPOSITORY")
-
-	mode := getEnv("INPUT_MODE", "by_count")
-	keep, keepErr := strconv.Atoi(getEnv("INPUT_KEEP", "5"))
-	days, daysErr := strconv.Atoi(getEnv("INPUT_DAYS", "30"))
-	regexPattern := os.Getenv("INPUT_REGEX")
-	protectPattern := getEnv("INPUT_PROTECT", `^(v\d+\.\d+\.\d+|latest|stable)$`)
-	deleteTag, deleteTagErr := parseBoolEnv("INPUT_DELETE_GIT_TAG", false)
-	dryRun, dryRunErr := parseBoolEnv("INPUT_DRY_RUN", true)
-
+// readSettings 读取 Action 入参与配置文件，按 with 参数 > mode 配置 > 全局配置 > 默认值 的优先级合并并校验。
+func readSettings() (settings, error) {
+	s := settings{sources: map[string]string{}}
 	var errs []string
-	if token == "" {
+
+	s.apiEndpoint = strings.TrimRight(getEnv("GITHUB_API_URL", "https://api.github.com"), "/")
+	s.token = getEnv("INPUT_TOKEN", os.Getenv("GITHUB_TOKEN"))
+	s.slug = os.Getenv("GITHUB_REPOSITORY")
+
+	s.configFile = getEnv("INPUT_CONFIG_FILE", defaultConfigPath)
+	if _, ok := lookupEnvNonEmpty("INPUT_CONFIG_FILE"); ok {
+		s.sources["config_file"] = "ci"
+	} else {
+		s.sources["config_file"] = "默认值"
+	}
+	cfgFile, err := loadConfigFile(s.configFile, s.sources["config_file"] == "ci")
+	if err != nil {
+		return settings{}, err
+	}
+
+	s.mode = getEnv("INPUT_MODE", "by_count")
+	if _, ok := lookupEnvNonEmpty("INPUT_MODE"); ok {
+		s.sources["mode"] = "ci"
+	} else {
+		s.sources["mode"] = "默认值"
+	}
+	for name := range cfgFile.Modes {
+		switch name {
+		case "by_count", "by_days", "regex":
+		default:
+			errs = append(errs, fmt.Sprintf("配置文件 modes 包含未知模式 %q（仅支持 by_count / by_days / regex）", name))
+		}
+	}
+	modeSection := cfgFile.Modes[s.mode]
+
+	var keepValue, daysValue, deleteTagValue, dryRunValue string
+	keepValue, s.sources["keep"] = resolveParam("INPUT_KEEP", "5", modeSection.keepString(), cfgFile.keepString())
+	daysValue, s.sources["days"] = resolveParam("INPUT_DAYS", "30", modeSection.daysString(), cfgFile.daysString())
+	s.regexPattern, s.sources["regex"] = resolveParam("INPUT_REGEX", "", modeSection.regexString(), cfgFile.regexString())
+	s.protectPattern, s.sources["protect"] = resolveParam("INPUT_PROTECT", `^(v\d+\.\d+\.\d+|latest|stable)$`, modeSection.protectString(), cfgFile.protectString())
+	deleteTagValue, s.sources["delete_git_tag"] = resolveParam("INPUT_DELETE_GIT_TAG", "false", modeSection.deleteTagString(), cfgFile.deleteTagString())
+	dryRunValue, s.sources["dry_run"] = resolveParam("INPUT_DRY_RUN", "true", modeSection.dryRunString(), cfgFile.dryRunString())
+
+	keep, keepErr := strconv.Atoi(keepValue)
+	days, daysErr := strconv.Atoi(daysValue)
+	deleteTag, deleteTagErr := parseBoolString("delete_git_tag", deleteTagValue)
+	dryRun, dryRunErr := parseBoolString("dry_run", dryRunValue)
+
+	if s.token == "" {
 		errs = append(errs, "缺少必要参数 token（GitHub Actions 中通过 with.token 传入，默认为 github.token）")
 	}
-	if slug == "" {
+	if s.slug == "" {
 		errs = append(errs, "缺少必要环境变量 GITHUB_REPOSITORY（GitHub Actions 自动注入）")
 	}
-	owner, repo, validSlug := strings.Cut(slug, "/")
+	owner, repo, validSlug := strings.Cut(s.slug, "/")
 	if !validSlug || owner == "" || repo == "" || strings.Contains(repo, "/") {
-		errs = append(errs, fmt.Sprintf("环境变量 GITHUB_REPOSITORY 必须是 owner/repo 格式，当前值: %q", slug))
+		errs = append(errs, fmt.Sprintf("环境变量 GITHUB_REPOSITORY 必须是 owner/repo 格式，当前值: %q", s.slug))
 	}
 	if keepErr != nil || keep < 0 {
-		errs = append(errs, fmt.Sprintf("参数 keep 必须是非负整数，当前值: %q", os.Getenv("INPUT_KEEP")))
+		errs = append(errs, fmt.Sprintf("参数 keep 必须是非负整数，当前值: %q", keepValue))
 	}
 	if daysErr != nil || days < 0 {
-		errs = append(errs, fmt.Sprintf("参数 days 必须是非负整数，当前值: %q", os.Getenv("INPUT_DAYS")))
+		errs = append(errs, fmt.Sprintf("参数 days 必须是非负整数，当前值: %q", daysValue))
 	}
-	switch mode {
+	switch s.mode {
 	case "by_count", "by_days", "regex":
 	default:
-		errs = append(errs, fmt.Sprintf("参数 mode 必须是 by_count / by_days / regex，当前值: %q", mode))
+		errs = append(errs, fmt.Sprintf("参数 mode 必须是 by_count / by_days / regex，当前值: %q", s.mode))
 	}
-	if mode == "regex" && regexPattern == "" {
+	if s.mode == "regex" && s.regexPattern == "" {
 		errs = append(errs, "参数 mode=regex 时必须提供 regex")
 	}
 	if deleteTagErr != nil {
@@ -104,39 +140,57 @@ func run(stdout, stderr io.Writer) error {
 		errs = append(errs, dryRunErr.Error())
 	}
 
-	var protectRegex, matchRegex *regexp.Regexp
-	if protectPattern != "" {
-		compiled, err := regexp.Compile(protectPattern)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("参数 protect 正则非法: %v", err))
-		} else {
-			protectRegex = compiled
-		}
-	}
-	if regexPattern != "" {
-		compiled, err := regexp.Compile(regexPattern)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("参数 regex 正则非法: %v", err))
-		} else {
-			matchRegex = compiled
-		}
-	}
 	if len(errs) > 0 {
-		return fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
+		return settings{}, fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
 	}
 
-	printInputs(stderr, inputParams{
-		repository:  slug,
-		apiEndpoint: apiEndpoint,
-		tokenSet:    token != "",
-		mode:        mode,
-		keep:        keep,
-		days:        days,
-		regex:       regexPattern,
-		protect:     protectPattern,
-		deleteTag:   deleteTag,
-		dryRun:      dryRun,
-	})
+	s.keep, s.days, s.deleteTag, s.dryRun = keep, days, deleteTag, dryRun
+	return s, nil
+}
+
+// printSettings 在开始执行前打印解析后的输入参数，便于排查流水线配置。
+func printSettings(w io.Writer, s settings) {
+	_, _ = fmt.Fprintln(w, "输入参数:")
+	_, _ = fmt.Fprintf(w, "  config_file=%s（配置文件，%s）\n", s.configFile, s.sources["config_file"])
+	_, _ = fmt.Fprintf(w, "  mode=%s（清理模式，%s）\n", s.mode, s.sources["mode"])
+	_, _ = fmt.Fprintf(w, "  keep=%d（保留数量，%s）\n", s.keep, s.sources["keep"])
+	_, _ = fmt.Fprintf(w, "  days=%d（保留天数，%s）\n", s.days, s.sources["days"])
+	_, _ = fmt.Fprintf(w, "  regex=%s（删除匹配正则，%s）\n", s.regexPattern, s.sources["regex"])
+	_, _ = fmt.Fprintf(w, "  protect=%s（保护名单正则，%s）\n", s.protectPattern, s.sources["protect"])
+	_, _ = fmt.Fprintf(w, "  delete_git_tag=%t（是否清理 Git Tag，%s）\n", s.deleteTag, s.sources["delete_git_tag"])
+	_, _ = fmt.Fprintf(w, "  dry_run=%t（预演模式，%s）\n", s.dryRun, s.sources["dry_run"])
+	_, _ = fmt.Fprintf(w, "  api_endpoint=%s（API 地址）\n", s.apiEndpoint)
+	_, _ = fmt.Fprintf(w, "  repository=%s（目标仓库）\n", s.slug)
+	_, _ = fmt.Fprintf(w, "  token=%s（访问令牌）\n", secretStatus(s.token))
+}
+
+// secretStatus 只暴露敏感值是否已设置。
+func secretStatus(value string) string {
+	if value == "" {
+		return "(未设置)"
+	}
+	return "******"
+}
+
+// run 校验参数，筛选并清理 Release 与可选的 Git Tag。
+func run(stdout, stderr io.Writer) error {
+	s, err := readSettings()
+	if err != nil {
+		return err
+	}
+	printSettings(stderr, s)
+
+	protectRegex, err := regexp.Compile(s.protectPattern)
+	if err != nil {
+		return fmt.Errorf("参数 protect 正则非法: %w", err)
+	}
+	var matchRegex *regexp.Regexp
+	if s.regexPattern != "" {
+		matchRegex, err = regexp.Compile(s.regexPattern)
+		if err != nil {
+			return fmt.Errorf("参数 regex 正则非法: %w", err)
+		}
+	}
 
 	location := localLocation()
 	_, _ = fmt.Fprintf(stdout, "使用时区: %s\n", location)
@@ -144,13 +198,14 @@ func run(stdout, stderr io.Writer) error {
 	ctx := context.Background()
 	client, err := github.NewClient(
 		github.WithTimeout(60*time.Second),
-		github.WithAuthToken(token),
-		github.WithURLs(&apiEndpoint, nil),
+		github.WithAuthToken(s.token),
+		github.WithURLs(&s.apiEndpoint, nil),
 	)
 	if err != nil {
 		return fmt.Errorf("初始化 GitHub 客户端失败: %w", err)
 	}
 
+	owner, repo, _ := strings.Cut(s.slug, "/")
 	releases, err := fetchAllReleases(ctx, client, owner, repo)
 	if err != nil {
 		return fmt.Errorf("获取 Release 列表失败: %w", err)
@@ -158,27 +213,27 @@ func run(stdout, stderr io.Writer) error {
 	_, _ = fmt.Fprintf(stdout, "共发现 %d 个 Release\n", len(releases))
 
 	var tags []Tag
-	if deleteTag {
+	if s.deleteTag {
 		tags, err = fetchAllTags(ctx, client, owner, repo)
 		if err != nil {
 			return fmt.Errorf("获取 Git Tag 列表失败: %w", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "共发现 %d 个 Git Tag\n", len(tags))
-		if mode != "regex" {
+		if s.mode != "regex" {
 			if err := populateTagCreatedAt(ctx, client, owner, repo, tags, releases, location, protectRegex); err != nil {
 				return fmt.Errorf("获取 Git Tag 时间失败: %w", err)
 			}
 		}
 	}
 
-	toDeleteReleases := filterReleases(releases, mode, keep, days, location, protectRegex, matchRegex)
+	toDeleteReleases := filterReleases(releases, s.mode, s.keep, s.days, location, protectRegex, matchRegex)
 	var toDeleteTags []Tag
-	if deleteTag {
-		toDeleteTags = filterTags(tags, mode, keep, days, location, protectRegex, matchRegex)
+	if s.deleteTag {
+		toDeleteTags = filterTags(tags, s.mode, s.keep, s.days, location, protectRegex, matchRegex)
 	}
 
 	if len(toDeleteReleases) == 0 && len(toDeleteTags) == 0 {
-		if !deleteTag {
+		if !s.deleteTag {
 			if len(releases) == 0 {
 				_, _ = fmt.Fprintln(stdout, "没有需要清理的 Release")
 			} else {
@@ -207,7 +262,7 @@ func run(stdout, stderr io.Writer) error {
 		}
 	}
 
-	if dryRun {
+	if s.dryRun {
 		_, _ = fmt.Fprintln(stdout, "\ndry-run 模式，未执行任何删除。设置 dry_run: false 后生效")
 		return nil
 	}
@@ -259,25 +314,6 @@ func run(stdout, stderr io.Writer) error {
 		return fmt.Errorf("删除失败 %d 项:\n  - %s", len(deleteErrs), strings.Join(deleteErrs, "\n  - "))
 	}
 	return nil
-}
-
-// printInputs 在开始执行前打印解析后的输入参数，便于排查流水线配置。
-func printInputs(w io.Writer, p inputParams) {
-	displayStatus := "未设置"
-	if p.tokenSet {
-		displayStatus = "已设置（不回显）"
-	}
-	_, _ = fmt.Fprintln(w, "输入参数:")
-	_, _ = fmt.Fprintf(w, "  repository=%s（目标仓库）\n", p.repository)
-	_, _ = fmt.Fprintf(w, "  api_endpoint=%s（GitHub API 地址）\n", p.apiEndpoint)
-	_, _ = fmt.Fprintf(w, "  token=%s（GitHub Token）\n", displayStatus)
-	_, _ = fmt.Fprintf(w, "  mode=%s（清理模式）\n", p.mode)
-	_, _ = fmt.Fprintf(w, "  keep=%d（保留最近版本数）\n", p.keep)
-	_, _ = fmt.Fprintf(w, "  days=%d（保留天数）\n", p.days)
-	_, _ = fmt.Fprintf(w, "  regex=%s（删除匹配正则）\n", p.regex)
-	_, _ = fmt.Fprintf(w, "  protect=%s（保护名单正则）\n", p.protect)
-	_, _ = fmt.Fprintf(w, "  delete_git_tag=%t（是否清理 Git Tag）\n", p.deleteTag)
-	_, _ = fmt.Fprintf(w, "  dry_run=%t（是否仅预演）\n", p.dryRun)
 }
 
 // fetchAllReleases 分页获取仓库的全部 Release。
@@ -527,17 +563,4 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// parseBoolEnv 解析布尔型环境变量，值为空时返回默认值。
-func parseBoolEnv(key string, fallback bool) (bool, error) {
-	v := os.Getenv(key)
-	if v == "" {
-		return fallback, nil
-	}
-	parsed, err := strconv.ParseBool(v)
-	if err != nil {
-		return fallback, fmt.Errorf("参数 %s 必须是布尔值，当前值: %q", strings.ToLower(strings.TrimPrefix(key, "INPUT_")), v)
-	}
-	return parsed, nil
 }

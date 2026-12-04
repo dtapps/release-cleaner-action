@@ -1,0 +1,13 @@
+# release-cleaner-action 配置文件示例：按天数清理（by_days）
+# 使用方式：放到仓库 .github/release-cleaner.yml，或在 Action with 中用 config_file 指定其他路径
+# 优先级：with 参数 > modes 中当前模式的配置 > 全局配置 > 默认值
+
+# 全局配置（对所有模式生效）
+protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+delete_git_tag: false
+dry_run: true # 预演确认无误后再改为 false
+
+# 按 mode 细分的配置（覆盖全局配置）
+modes:
+  by_days:
+    days: 90 # 保留 90 天内的版本

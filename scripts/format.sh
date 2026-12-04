@@ -73,6 +73,9 @@ YAML_TARGETS=(
   ".github"
   ".golangci.yml"
   "action.yml"
+  "release-cleaner.example.by-count.yml"
+  "release-cleaner.example.by-days.yml"
+  "release-cleaner.example.regex.yml"
 )
 YAML_EXCLUDES=()
 

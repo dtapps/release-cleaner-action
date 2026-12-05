@@ -18,12 +18,28 @@ permissions:
 env:
   IMAGE_NAME: ghcr.io/dtapps/release-cleaner-action
 
+# release-version-action（parse 模式）的 7 个版本参数在发布流程中的使用位置：
+#   tag          -> 创建/校验 Git Tag、各 Job 的 checkout ref、Release 目标、镜像版本 tag
+#   version      -> 包版本号：Skill 的 version 字段、镜像 OCI version label
+#   prerelease   -> gh release create --prerelease，标记预发布状态
+#   version_type -> Release 标题、镜像 OCI label 与 Skill 更新日志中的「正式版 / 预发布」可读标识
+#   channel      -> 发布渠道：镜像渠道别名 tag、ClawHub 发布 tag、latest 仅 stable 更新
+#   version_base -> 打包基版本：镜像基版本别名 tag、OCI base version label
+#   version_pkg  -> 打包版本（'-' 转 '~'）：生成打包包名 release-cleaner-action_<version_pkg>
+# 上述参数统一由 version-gate 透出，下游 build / manifest / release / skill 各 Job 直接消费。
 jobs:
   version-gate:
     name: 校验发布版本
     runs-on: ubuntu-26.04
     outputs:
       tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      version_type: ${{ steps.version.outputs.version_type }}
+      channel: ${{ steps.version.outputs.channel }}
+      version_base: ${{ steps.version.outputs.version_base }}
+      version_pkg: ${{ steps.version.outputs.version_pkg }}
+      package_name: ${{ steps.package.outputs.name }}
     env:
       TAG_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
@@ -46,6 +62,30 @@ jobs:
           mode: validate
           version: ${{ steps.version.outputs.tag }}
           fetch_tags: true
+      - name: 输出版本元数据
+        env:
+          TAG: ${{ steps.validate.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          VERSION_TYPE: ${{ steps.version.outputs.version_type }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+          VERSION_BASE: ${{ steps.version.outputs.version_base }}
+          VERSION_PKG: ${{ steps.version.outputs.version_pkg }}
+        run: |
+          echo "tag          = $TAG          # Git Tag / Release 标签 / 镜像版本 tag"
+          echo "version      = $VERSION      # 包版本号（Skill / OCI version）"
+          echo "prerelease   = $PRERELEASE   # 预发布标记（Release --prerelease）"
+          echo "version_type = $VERSION_TYPE # 版本类型（Release 标题 / OCI label / Skill 日志）"
+          echo "channel      = $CHANNEL      # 发布渠道（镜像 / Skill tag）"
+          echo "version_base = $VERSION_BASE # 打包基版本（镜像别名 / OCI label）"
+          echo "version_pkg  = $VERSION_PKG  # 打包版本（生成包名）"
+      - name: 生成打包包名
+        id: package
+        env:
+          VERSION_PKG: ${{ steps.version.outputs.version_pkg }}
+        run: |
+          echo "name=release-cleaner-action_${VERSION_PKG}" >> "$GITHUB_OUTPUT"
+          echo "打包包名：release-cleaner-action_${VERSION_PKG}"
       - name: 创建 Tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -87,7 +127,23 @@ jobs:
           context: .
           platforms: linux/${{ matrix.goarch }}
           push: true
-          tags: ${{ env.IMAGE_NAME }}:${{ needs['version-gate'].outputs.tag }}-${{ matrix.goarch }}
+          # tag：版本标签；channel：渠道别名；version_base：打包基版本别名
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ needs['version-gate'].outputs.tag }}-${{ matrix.goarch }}
+            ${{ env.IMAGE_NAME }}:${{ needs['version-gate'].outputs.channel }}-${{ matrix.goarch }}
+            ${{ env.IMAGE_NAME }}:${{ needs['version-gate'].outputs.version_base }}-${{ matrix.goarch }}
+          labels: |
+            org.opencontainers.image.title=release-cleaner-action
+            org.opencontainers.image.version=${{ needs['version-gate'].outputs.version }}
+            dtapps.package.name=${{ needs['version-gate'].outputs.package_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            dtapps.tag=${{ needs['version-gate'].outputs.tag }}
+            dtapps.channel=${{ needs['version-gate'].outputs.channel }}
+            dtapps.prerelease=${{ needs['version-gate'].outputs.prerelease }}
+            dtapps.version.type=${{ needs['version-gate'].outputs.version_type }}
+            dtapps.version.base=${{ needs['version-gate'].outputs.version_base }}
+            dtapps.version.pkg=${{ needs['version-gate'].outputs.version_pkg }}
           provenance: false
           sbom: false
 
@@ -104,24 +160,44 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: 合并版本与 latest 多架构镜像
+      - name: 合并版本、渠道与 latest 多架构镜像
         env:
           TAG: ${{ needs['version-gate'].outputs.tag }}
+          CHANNEL: ${{ needs['version-gate'].outputs.channel }}
+          VERSION_BASE: ${{ needs['version-gate'].outputs.version_base }}
         run: |
+          # tag：精确版本清单；channel：渠道别名；version_base：打包基版本别名
           docker buildx imagetools create \
             --tag "$IMAGE_NAME:$TAG" \
             "$IMAGE_NAME:$TAG-amd64" \
             "$IMAGE_NAME:$TAG-arm64"
           docker buildx imagetools create \
-            --tag "$IMAGE_NAME:latest" \
+            --tag "$IMAGE_NAME:$CHANNEL" \
             "$IMAGE_NAME:$TAG-amd64" \
             "$IMAGE_NAME:$TAG-arm64"
+          docker buildx imagetools create \
+            --tag "$IMAGE_NAME:$VERSION_BASE" \
+            "$IMAGE_NAME:$TAG-amd64" \
+            "$IMAGE_NAME:$TAG-arm64"
+          # latest 只跟随 stable 渠道，rc/beta/alpha/nightly 不覆盖正式版 latest
+          if [ "$CHANNEL" = "stable" ]; then
+            docker buildx imagetools create \
+              --tag "$IMAGE_NAME:latest" \
+              "$IMAGE_NAME:$TAG-amd64" \
+              "$IMAGE_NAME:$TAG-arm64"
+          fi
       - name: 检查多架构镜像
         env:
           TAG: ${{ needs['version-gate'].outputs.tag }}
+          CHANNEL: ${{ needs['version-gate'].outputs.channel }}
+          VERSION_BASE: ${{ needs['version-gate'].outputs.version_base }}
         run: |
           docker buildx imagetools inspect "$IMAGE_NAME:$TAG"
-          docker buildx imagetools inspect "$IMAGE_NAME:latest"
+          docker buildx imagetools inspect "$IMAGE_NAME:$CHANNEL"
+          docker buildx imagetools inspect "$IMAGE_NAME:$VERSION_BASE"
+          if [ "$CHANNEL" = "stable" ]; then
+            docker buildx imagetools inspect "$IMAGE_NAME:latest"
+          fi
 
   release:
     name: 发布 Release
@@ -129,6 +205,13 @@ jobs:
     needs: [version-gate, manifest]
     env:
       TAG: ${{ needs['version-gate'].outputs.tag }}
+      VERSION: ${{ needs['version-gate'].outputs.version }}
+      VERSION_TYPE: ${{ needs['version-gate'].outputs.version_type }}
+      CHANNEL: ${{ needs['version-gate'].outputs.channel }}
+      PRERELEASE: ${{ needs['version-gate'].outputs.prerelease }}
+      VERSION_BASE: ${{ needs['version-gate'].outputs.version_base }}
+      VERSION_PKG: ${{ needs['version-gate'].outputs.version_pkg }}
+      PACKAGE_NAME: ${{ needs['version-gate'].outputs.package_name }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: 检出代码
@@ -165,11 +248,18 @@ jobs:
             echo "::error::Release 正文文件不存在：$BODY_FILE"
             exit 1
           fi
+          # prerelease 决定是否打预发布标记；version_type / channel 进入可读标题
+          extra_args=()
+          if [ "$PRERELEASE" = "true" ]; then
+            extra_args+=(--prerelease)
+          fi
           gh release create "$TAG" \
             --verify-tag \
-            --title "Release Cleaner $TAG" \
-            --notes-file "$BODY_FILE"
+            --title "Release Cleaner $TAG（$VERSION_TYPE / $CHANNEL）" \
+            --notes-file "$BODY_FILE" \
+            "${extra_args[@]}"
           echo "Release 已发布：${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG"
+          echo "版本元数据：version=$VERSION version_base=$VERSION_BASE version_pkg=$VERSION_PKG package=$PACKAGE_NAME prerelease=$PRERELEASE"
           echo "如需上架 Marketplace，请编辑该 Release，勾选 Publish this Action to the GitHub Marketplace 并设置分类。"
 
   # Release 发布后，用本仓库自己的 Action 把更新内容发布到 Discussions。
@@ -239,6 +329,9 @@ jobs:
       contents: read
     env:
       TAG: ${{ needs['version-gate'].outputs.tag }}
+      VERSION: ${{ needs['version-gate'].outputs.version }}
+      VERSION_TYPE: ${{ needs['version-gate'].outputs.version_type }}
+      CHANNEL: ${{ needs['version-gate'].outputs.channel }}
       SKILLHUB_HOST: https://api.skillhub.cn
       SKILL_DIR: skills/github-release-cleaner-action-use
     steps:
@@ -248,8 +341,8 @@ jobs:
           ref: ${{ needs['version-gate'].outputs.tag }}
       - name: 同步 Skill 版本
         run: |
-          version="${TAG#v}"
-          SKILL_VERSION="$version" python3 - <<'PY'
+          # version 是 release-version-action 去掉 v 前缀的包版本号
+          SKILL_VERSION="$VERSION" python3 - <<'PY'
           import os
           import re
           from pathlib import Path
@@ -281,7 +374,7 @@ jobs:
       - name: 预检 Skill
         run: skillhub publish "$SKILL_DIR" --dry-run
       - name: 发布 Skill
-        run: skillhub publish "$SKILL_DIR" --changelog "发布 $TAG"
+        run: skillhub publish "$SKILL_DIR" --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
 
   clawhub-config:
     name: 检查 ClawHub Token
@@ -312,6 +405,9 @@ jobs:
       contents: read
     env:
       TAG: ${{ needs['version-gate'].outputs.tag }}
+      VERSION: ${{ needs['version-gate'].outputs.version }}
+      VERSION_TYPE: ${{ needs['version-gate'].outputs.version_type }}
+      CHANNEL: ${{ needs['version-gate'].outputs.channel }}
       SKILL_DIR: skills/github-release-cleaner-action-use
     steps:
       - name: 检出代码
@@ -321,8 +417,7 @@ jobs:
       - name: 同步 Skill 版本
         id: skill
         run: |
-          version="${TAG#v}"
-          SKILL_VERSION="$version" python3 - <<'PY'
+          SKILL_VERSION="$VERSION" python3 - <<'PY'
           import os
           import re
           from pathlib import Path
@@ -378,11 +473,16 @@ jobs:
           SKILL_NAME: ${{ steps.skill.outputs.display_name }}
           SKILL_VERSION: ${{ steps.skill.outputs.version }}
         run: |
+          # channel 区分发布渠道：stable 继续用 latest，预发布用渠道名
+          publish_tag="$CHANNEL"
+          if [ "$CHANNEL" = "stable" ]; then
+            publish_tag="latest"
+          fi
           clawhub skill publish "$SKILL_DIR" \
             --slug "$SKILL_SLUG" \
             --name "$SKILL_NAME" \
             --version "$SKILL_VERSION" \
-            --tags latest \
+            --tags "$publish_tag" \
             --dry-run
       - name: 发布 Skill
         env:
@@ -390,12 +490,16 @@ jobs:
           SKILL_NAME: ${{ steps.skill.outputs.display_name }}
           SKILL_VERSION: ${{ steps.skill.outputs.version }}
         run: |
+          publish_tag="$CHANNEL"
+          if [ "$CHANNEL" = "stable" ]; then
+            publish_tag="latest"
+          fi
           clawhub skill publish "$SKILL_DIR" \
             --slug "$SKILL_SLUG" \
             --name "$SKILL_NAME" \
             --version "$SKILL_VERSION" \
-            --tags latest \
-            --changelog "发布 $TAG"
+            --tags "$publish_tag" \
+            --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
 
   secure-skills-config:
     name: 检查 360 Secure Skills Token
@@ -426,6 +530,9 @@ jobs:
       contents: read
     env:
       TAG: ${{ needs['version-gate'].outputs.tag }}
+      VERSION: ${{ needs['version-gate'].outputs.version }}
+      VERSION_TYPE: ${{ needs['version-gate'].outputs.version_type }}
+      CHANNEL: ${{ needs['version-gate'].outputs.channel }}
       SKILL_DIR: skills/github-release-cleaner-action-use
     steps:
       - name: 检出代码
@@ -435,8 +542,7 @@ jobs:
       - name: 同步 Skill 版本
         id: skill
         run: |
-          version="${TAG#v}"
-          SKILL_VERSION="$version" python3 - <<'PY'
+          SKILL_VERSION="$VERSION" python3 - <<'PY'
           import os
           import re
           from pathlib import Path
@@ -496,4 +602,4 @@ jobs:
             --slug "$SKILL_SLUG" \
             --name "$SKILL_NAME" \
             --version "$SKILL_VERSION" \
-            --changelog "发布 $TAG"
+            --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"

@@ -23,7 +23,7 @@ export GIT_REMOTE
 
 # 默认目标
 help: ## 显示帮助信息
-	@echo "CertFlow 开发命令"
+	@echo "开发命令"
 	@echo ""
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'

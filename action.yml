@@ -15,9 +15,9 @@ inputs:
     required: false
     default: 'by_count'
   config_file:
-    description: 'YAML 配置文件路径；文件不存在且未显式指定时忽略。支持全局配置和 modes 按 mode 细分的配置，优先级：with 参数 > mode 配置 > 全局配置 > 默认值'
+    description: 'YAML 配置文件路径，仅支持 .yml / .yaml；未传入时读取 .github/release-cleaner.yml，不存在再读取 .github/release-cleaner.yaml，文件不存在则忽略。支持全局配置和
+      modes 按 mode 细分的配置，优先级：with 参数 > mode 配置 > 全局配置 > 默认值'
     required: false
-    default: '.github/release-cleaner.yml'
   keep:
     description: 'by_count 模式下保留最近多少个版本，必须是非负整数'
     required: false

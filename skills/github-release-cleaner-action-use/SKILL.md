@@ -51,17 +51,17 @@ permissions:
 
 ## 参数
 
-| 参数             | 默认值                        | 说明                                              |
-|------------------|-------------------------------|---------------------------------------------------|
-| `token`          | `${{ github.token }}`         | 具有 `contents: write` 权限的 GitHub Token        |
-| `mode`           | `by_count`                    | 清理模式：`by_count` / `by_days` / `regex`        |
-| `config_file`    | `.github/release-cleaner.yml` | YAML 配置文件路径                                 |
-| `keep`           | `5`                           | `by_count` 下保留最近多少个未受保护版本，非负整数 |
-| `days`           | `30`                          | `by_days` 下保留多少天内的版本，非负整数          |
-| `regex`          | 空                            | `regex` 模式下必填，匹配要删除的版本名            |
-| `protect`        | 见下方                        | 保护名单正则，匹配的版本不会删除                  |
-| `delete_git_tag` | `false`                       | 是否同时独立清理 Git Tag                          |
-| `dry_run`        | `true`                        | 是否只输出计划、不执行删除                        |
+| 参数             | 默认值                | 说明                                                               |
+|------------------|-----------------------|--------------------------------------------------------------------|
+| `token`          | `${{ github.token }}` | 具有 `contents: write` 权限的 GitHub Token                         |
+| `mode`           | `by_count`            | 清理模式：`by_count` / `by_days` / `regex`                         |
+| `config_file`    | 自动读取              | YAML 配置文件路径（仅 `.yml` / `.yaml`），未传入时读取默认配置文件 |
+| `keep`           | `5`                   | `by_count` 下保留最近多少个未受保护版本，非负整数                  |
+| `days`           | `30`                  | `by_days` 下保留多少天内的版本，非负整数                           |
+| `regex`          | 空                    | `regex` 模式下必填，匹配要删除的版本名                             |
+| `protect`        | 见下方                | 保护名单正则，匹配的版本不会删除                                   |
+| `delete_git_tag` | `false`               | 是否同时独立清理 Git Tag                                           |
+| `dry_run`        | `true`                | 是否只输出计划、不执行删除                                         |
 
 默认保护正则：
 
@@ -73,12 +73,12 @@ protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
 
 ## 配置文件
 
-可选使用 YAML 配置文件（默认 `.github/release-cleaner.yml`，可用 `config_file` 指定）：
+可选使用 YAML 配置文件（未传 `config_file` 时读取 `.github/release-cleaner.yml`，不存在再读取 `.github/release-cleaner.yaml`，也可用 `config_file` 指定，仅支持 `.yml` / `.yaml`）：
 
 - 全局配置直接写在顶层；`modes` 下按 `by_count` / `by_days` / `regex` 细分，覆盖全局同名参数。
 - 优先级：with 参数 > `modes` 中当前模式 > 全局配置 > 内置默认值。
 - 可配置项：`keep`、`days`、`regex`、`protect`、`delete_git_tag`、`dry_run`。
-- 显式指定的文件不存在会报错；默认路径不存在则忽略。
+- 配置文件可选：文件不存在时按内置默认值运行，不报错。
 - 未知字段和未知模式名会报错；执行日志会标注每个参数的实际来源。
 
 ## 清理规则

@@ -38,7 +38,7 @@ func TestResolveParamPriority(t *testing.T) {
 
 func TestLoadConfigFile(t *testing.T) {
 	t.Run("empty path returns empty config", func(t *testing.T) {
-		cfg, err := loadConfigFile("", false)
+		cfg, err := loadConfigFile("")
 		if err != nil {
 			t.Fatalf("loadConfigFile() error = %v", err)
 		}
@@ -47,8 +47,8 @@ func TestLoadConfigFile(t *testing.T) {
 		}
 	})
 
-	t.Run("missing default path returns empty config", func(t *testing.T) {
-		cfg, err := loadConfigFile(filepath.Join(t.TempDir(), "absent.yml"), false)
+	t.Run("missing path returns empty config", func(t *testing.T) {
+		cfg, err := loadConfigFile(filepath.Join(t.TempDir(), "absent.yml"))
 		if err != nil {
 			t.Fatalf("loadConfigFile() error = %v", err)
 		}
@@ -57,10 +57,10 @@ func TestLoadConfigFile(t *testing.T) {
 		}
 	})
 
-	t.Run("missing explicit path errors", func(t *testing.T) {
-		_, err := loadConfigFile(filepath.Join(t.TempDir(), "absent.yml"), true)
-		if err == nil {
-			t.Fatal("loadConfigFile() error = nil, want missing file error")
+	t.Run("unsupported extension errors", func(t *testing.T) {
+		_, err := loadConfigFile(filepath.Join(t.TempDir(), "release-cleaner.json"))
+		if err == nil || !strings.Contains(err.Error(), "只支持 .yml 或 .yaml") {
+			t.Fatalf("loadConfigFile() error = %v, want unsupported extension error", err)
 		}
 	})
 
@@ -80,7 +80,7 @@ modes:
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
-		cfg, err := loadConfigFile(path, true)
+		cfg, err := loadConfigFile(path)
 		if err != nil {
 			t.Fatalf("loadConfigFile() error = %v", err)
 		}
@@ -103,7 +103,7 @@ modes:
 		if err := os.WriteFile(path, []byte("unknown_key: 1\n"), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
-		_, err := loadConfigFile(path, true)
+		_, err := loadConfigFile(path)
 		if err == nil {
 			t.Fatal("loadConfigFile() error = nil, want unknown field error")
 		}
@@ -172,6 +172,60 @@ modes:
 		}
 		if s.keep != 1 || s.sources["keep"] != "ci" {
 			t.Fatalf("keep = %d (%s), want 1 (ci)", s.keep, s.sources["keep"])
+		}
+	})
+
+	t.Run("missing default config file is ignored", func(t *testing.T) {
+		clearActionInputs(t)
+		t.Chdir(t.TempDir())
+		t.Setenv("INPUT_CONFIG_FILE", "")
+		t.Setenv("INPUT_TOKEN", "test-token")
+		t.Setenv("GITHUB_REPOSITORY", "acme/app")
+
+		s, err := readSettings()
+		if err != nil {
+			t.Fatalf("readSettings() error = %v", err)
+		}
+		if s.configFile != defaultConfigPath || s.sources["config_file"] != "默认值" {
+			t.Fatalf("config_file = %q (%s), want %q (默认值)", s.configFile, s.sources["config_file"], defaultConfigPath)
+		}
+	})
+
+	t.Run("default yaml config file is read", func(t *testing.T) {
+		clearActionInputs(t)
+		dir := t.TempDir()
+		t.Chdir(dir)
+		if err := os.MkdirAll(filepath.Join(dir, ".github"), 0o750); err != nil {
+			t.Fatalf("mkdir .github: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, defaultConfigPathAlt), []byte("keep: 7\n"), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		t.Setenv("INPUT_CONFIG_FILE", "")
+		t.Setenv("INPUT_TOKEN", "test-token")
+		t.Setenv("GITHUB_REPOSITORY", "acme/app")
+
+		s, err := readSettings()
+		if err != nil {
+			t.Fatalf("readSettings() error = %v", err)
+		}
+		if s.configFile != defaultConfigPathAlt {
+			t.Fatalf("config_file = %q, want %q", s.configFile, defaultConfigPathAlt)
+		}
+		if s.keep != 7 || s.sources["keep"] != "全局配置" {
+			t.Fatalf("keep = %d (%s), want 7 (全局配置)", s.keep, s.sources["keep"])
+		}
+	})
+
+	t.Run("unsupported config file extension errors", func(t *testing.T) {
+		clearActionInputs(t)
+		t.Setenv("INPUT_CONFIG_FILE", filepath.Join(t.TempDir(), "release-cleaner.json"))
+		t.Setenv("INPUT_TOKEN", "test-token")
+		t.Setenv("GITHUB_REPOSITORY", "acme/app")
+
+		_, err := readSettings()
+		if err == nil || !strings.Contains(err.Error(), "只支持 .yml 或 .yaml") {
+			t.Fatalf("readSettings() error = %v, want unsupported extension error", err)
 		}
 	})
 

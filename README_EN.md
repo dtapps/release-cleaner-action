@@ -82,16 +82,16 @@ jobs:
 
 > These parameters correspond one-to-one with the CNB version; only `settings:` is replaced by `with:`.
 
-| Parameter        | Type    | Default                       | Description                                                                                                    |
-|------------------|---------|-------------------------------|----------------------------------------------------------------------------------------------------------------|
-| `mode`           | string  | `by_count`                    | Cleanup mode: `by_count` / `by_days` / `regex`                                                                 |
-| `config_file`    | string  | `.github/release-cleaner.yml` | YAML config file path; ignored if the file does not exist and was not explicitly specified (see "Config File") |
-| `keep`           | number  | `5`                           | In `by_count` mode, how many recent versions to keep; must be a non-negative integer                           |
-| `days`           | number  | `30`                          | In `by_days` mode, how many days of versions to keep; must be a non-negative integer                           |
-| `regex`          | string  | `""`                          | In `regex` mode, the regex matching version names to delete; required when `mode` is `regex`                   |
-| `protect`        | string  | see below                     | Protection regex; matching versions are never deleted                                                          |
-| `delete_git_tag` | boolean | `false`                       | Whether to clean up Git Tags independently with the same rules (irreversible)                                  |
-| `dry_run`        | boolean | `true`                        | Dry-run mode: list versions only, do not delete them                                                           |
+| Parameter        | Type    | Default       | Description                                                                                                                                    |
+|------------------|---------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| `mode`           | string  | `by_count`    | Cleanup mode: `by_count` / `by_days` / `regex`                                                                                                 |
+| `config_file`    | string  | Auto-detected | YAML config file path (`.yml` / `.yaml` only); when omitted, the default config file is read and a missing file is ignored (see "Config File") |
+| `keep`           | number  | `5`           | In `by_count` mode, how many recent versions to keep; must be a non-negative integer                                                           |
+| `days`           | number  | `30`          | In `by_days` mode, how many days of versions to keep; must be a non-negative integer                                                           |
+| `regex`          | string  | `""`          | In `regex` mode, the regex matching version names to delete; required when `mode` is `regex`                                                   |
+| `protect`        | string  | see below     | Protection regex; matching versions are never deleted                                                                                          |
+| `delete_git_tag` | boolean | `false`       | Whether to clean up Git Tags independently with the same rules (irreversible)                                                                  |
+| `dry_run`        | boolean | `true`        | Dry-run mode: list versions only, do not delete them                                                                                           |
 
 On GitHub, an additional `token` parameter is available. It defaults to `${{ github.token }}` and normally does not need to be set; use `with.token` to override it with a PAT or another token.
 
@@ -129,7 +129,7 @@ Parameter priority, from highest to lowest:
 3. Global configuration in the config file
 4. Built-in defaults
 
-The default config file path is `.github/release-cleaner.yml`; use `config_file` to specify another path. An explicitly specified file that does not exist causes an error, while a missing file at the default path is ignored. Unknown fields and unknown mode names are rejected so that typos cannot silently take effect. Three examples are provided in the repository root: [release-cleaner.example.by-count.yml](release-cleaner.example.by-count.yml), [release-cleaner.example.by-days.yml](release-cleaner.example.by-days.yml), and [release-cleaner.example.regex.yml](release-cleaner.example.regex.yml).
+When `config_file` is omitted, `.github/release-cleaner.yml` is read first, then `.github/release-cleaner.yaml`; use `config_file` to specify another path (only `.yml` / `.yaml` are supported). The config file is optional: if it does not exist, built-in defaults are used and no error is reported. Unknown fields and unknown mode names are rejected so that typos cannot silently take effect. Three examples are provided in the repository root: [release-cleaner.example.by-count.yml](release-cleaner.example.by-count.yml), [release-cleaner.example.by-days.yml](release-cleaner.example.by-days.yml), and [release-cleaner.example.regex.yml](release-cleaner.example.regex.yml).
 
 ## Cleanup Modes
 

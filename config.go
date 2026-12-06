@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const defaultConfigPath = ".github/release-cleaner.yml"
+const (
+	defaultConfigPath    = ".github/release-cleaner.yml"
+	defaultConfigPathAlt = ".github/release-cleaner.yaml"
+)
+
+// defaultConfigFile 返回未传 config_file 时读取的默认配置文件：优先 .yml，其次 .yaml，都不存在时按 .yml 处理（缺失时忽略）。
+func defaultConfigFile() string {
+	if _, err := os.Stat(defaultConfigPath); err == nil {
+		return defaultConfigPath
+	}
+	if _, err := os.Stat(defaultConfigPathAlt); err == nil {
+		return defaultConfigPathAlt
+	}
+	return defaultConfigPath
+}
 
 // fileConfig 对应配置文件（全局部分或 modes 下的模式部分）；指针为 nil 表示未设置。
 type fileConfig struct {
@@ -68,14 +83,19 @@ func (c *fileConfig) dryRunString() string {
 	return strconv.FormatBool(*c.DryRun)
 }
 
-// loadConfigFile 读取 YAML 配置文件；默认路径不存在时返回空配置，显式指定的路径不存在时报错。
-func loadConfigFile(path string, explicit bool) (*fileConfig, error) {
+// loadConfigFile 读取 YAML 配置文件；文件不存在时返回空配置（配置文件是可选的）。
+func loadConfigFile(path string) (*fileConfig, error) {
 	if path == "" {
 		return &fileConfig{}, nil
 	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yml", ".yaml":
+	default:
+		return nil, fmt.Errorf("配置文件 %s 只支持 .yml 或 .yaml 格式", path)
+	}
 	data, err := os.ReadFile(path) // #nosec G304 -- 路径来自 Action config_file 参数，属预期功能输入
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) && !explicit {
+		if errors.Is(err, os.ErrNotExist) {
 			return &fileConfig{}, nil
 		}
 		return nil, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)
@@ -145,13 +165,14 @@ func readSettings() (settings, error) {
 	s.token = getEnv("INPUT_TOKEN", os.Getenv("GITHUB_TOKEN"))
 	s.slug = os.Getenv("GITHUB_REPOSITORY")
 
-	s.configFile = getEnv("INPUT_CONFIG_FILE", defaultConfigPath)
-	if _, ok := lookupEnvNonEmpty("INPUT_CONFIG_FILE"); ok {
-		s.sources["config_file"] = "ci"
-	} else {
+	// 未传 config_file 时读取默认配置文件：优先 .yml，其次 .yaml；都不存在时不报错。
+	if s.configFile = getEnv("INPUT_CONFIG_FILE", ""); s.configFile == "" {
+		s.configFile = defaultConfigFile()
 		s.sources["config_file"] = "默认值"
+	} else {
+		s.sources["config_file"] = "ci"
 	}
-	cfgFile, err := loadConfigFile(s.configFile, s.sources["config_file"] == "ci")
+	cfgFile, err := loadConfigFile(s.configFile)
 	if err != nil {
 		return settings{}, err
 	}

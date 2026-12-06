@@ -252,7 +252,7 @@ jobs:
           fetch_tags: true
           fetch_history: true
       - name: 发布发版公告
-        uses: dtapps/release-announce-action@v1.0.2
+        uses: dtapps/release-announce-action@v1.1.0
         with:
           mode: discussions
           version: ${{ steps.changelog.outputs.version }}

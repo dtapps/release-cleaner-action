@@ -203,3 +203,29 @@ junit-go: ## Go 覆盖率 + JUnit（Codecov Test Analytics 用），依赖 CI �
 cover-go-cobertura: cover-go ## Coveralls 的 golang parser 会把包前缀压成 basename，改用 Cobertura 保留完整 filename 路径
 	@echo "[Coverage] coverage.out → coverage.xml（Cobertura）"
 	gocover-cobertura -by-files -strict < coverage.out > coverage.xml
+
+#####################
+## 同步 相关
+#####################
+
+# 同步 CI 模板脚本（缺失下载，sha256 不同则更新）
+.PHONY: fetch-scripts
+fetch-scripts:
+	@echo "[Scripts] 同步 CI 模板脚本..."
+	sh scripts/ci/fetch-scripts.sh
+
+# 只更新 fetch-scripts.sh 自身（按 CI 平台自动选源）
+.PHONY: update-fetch-scripts
+update-fetch-scripts:
+	@platform=default; \
+	if [ "$${GITHUB_ACTIONS:-}" = "true" ]; then \
+		platform=github; \
+	elif [ "$${CNB:-}" = "true" ]; then \
+		platform=cnb; \
+	fi; \
+	case "$$platform" in \
+		github) url='https://raw.githubusercontent.com/dtapps/ci-templates/main/scripts/ci/fetch-scripts.sh' ;; \
+		*) url='https://cnb.cool/dtapp/ci-templates/-/git/raw/main/scripts/ci/fetch-scripts.sh' ;; \
+	esac; \
+	echo "[Scripts] 更新 fetch-scripts.sh 自身 (platform=$$platform, url=$$url)"; \
+	curl -fsSL "$$url" -o scripts/ci/fetch-scripts.sh

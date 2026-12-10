@@ -198,7 +198,7 @@ jobs:
           echo "ASSET_FILE=$asset" >> "$GITHUB_ENV"
       - name: 生成 Release 正文
         id: changelog
-        uses: dtapps/release-changelog-action@v1.1.1
+        uses: dtapps/release-changelog-action@v1.1.2
         with:
           mode: changelog
           version: ${{ needs['version-gate'].outputs.tag }}
@@ -244,7 +244,7 @@ jobs:
           fetch-depth: 0
       - name: 生成发版公告正文
         id: changelog
-        uses: dtapps/release-changelog-action@v1.1.1
+        uses: dtapps/release-changelog-action@v1.1.2
         with:
           mode: discussions
           version: ${{ env.VERSION }}

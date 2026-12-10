@@ -1,5 +1,5 @@
 # 第一阶段：编译
-FROM ghcr.io/dtapps/golang:1.27.4 AS builder
+FROM ghcr.io/dtapps/golang:1.27.5 AS builder
 WORKDIR /app
 COPY go.mod ./
 COPY . .

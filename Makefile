@@ -212,11 +212,12 @@ cover-go-cobertura: cover-go ## Coveralls 的 golang parser 会把包前缀压�
 .PHONY: fetch-scripts
 fetch-scripts:
 	@echo "[Scripts] 同步 CI 模板脚本..."
-	sh scripts/ci/fetch-scripts.sh
+	sh scripts/ci/fetch-scripts.sh --with skill
 
 # 只更新 fetch-scripts.sh 自身（按 CI 平台自动选源）
 .PHONY: update-fetch-scripts
 update-fetch-scripts:
+	@mkdir -p scripts/ci
 	@platform=default; \
 	if [ "$${GITHUB_ACTIONS:-}" = "true" ]; then \
 		platform=github; \

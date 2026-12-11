@@ -286,6 +286,11 @@ jobs:
   skillhub:
     name: 发布 SkillHub
     runs-on: ubuntu-26.04
+    # 镜像内置 skillhub / clawhub / secure-skills 三个 CLI，无需再安装。
+    container:
+      image: ghcr.io/dtapps/node/skill:26.15.0
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
     needs: [version-gate, release, publish-config]
     if: needs['publish-config'].outputs.skillhub == 'true'
     continue-on-error: true
@@ -302,54 +307,32 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs['version-gate'].outputs.tag }}
-      # version 是去掉 v 前缀的包版本号，直接写入 SKILL.md。
+      # version 是去掉 v 前缀的包版本号，用 scripts/ci/sync-skill-version.sh 同步写入 SKILL.md。
       - name: 同步 Skill 版本
         id: skill
         run: |
-          SKILL_VERSION="$VERSION" python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          path = Path(os.environ["SKILL_DIR"]) / "SKILL.md"
-          text = path.read_text()
-          parts = text.split("---", 2)
-          if len(parts) != 3 or parts[0].strip():
-              raise SystemExit("SKILL.md 缺少 frontmatter")
-          metadata = parts[1]
-
-          def field(name):
-              match = re.search(
-                  rf"(?m)^{re.escape(name)}:[ \t]*(.*?)[ \t]*$",
-                  metadata,
-              )
-              if match is None or not match.group(1):
-                  raise SystemExit(f"SKILL.md 缺少 {name} 字段")
-              value = match.group(1)
-              if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                  value = value[1:-1]
-              return value
-
-          slug = field("slug")
-          display_name = field("displayName")
-          text, count = re.subn(
-              r"(?m)^version:.*$",
-              f"version: '{os.environ['SKILL_VERSION']}'",
-              text,
-              count=1,
-          )
-          if count != 1:
-              raise SystemExit("SKILL.md 缺少 version 字段")
-          path.write_text(text)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"slug={slug}\n")
-              output.write(f"display_name={display_name}\n")
-              output.write(f"version={os.environ['SKILL_VERSION']}\n")
-          PY
-      - name: 安装 SkillHub CLI
+          bash scripts/ci/sync-skill-version.sh "$VERSION" "$SKILL_DIR"
+          file="$SKILL_DIR/SKILL.md"
+          fm_end="$(awk 'NR > 1 && $0 == "---" { print NR; exit }' "$file")"
+          field() {
+            awk -v end="$fm_end" -v name="$1" 'NR <= end && index($0, name ":") == 1 { sub(name ":[ \t]*", ""); print; exit }' "$file" \
+              | sed -E "s/^['\"]//; s/['\"]\$//"
+          }
+          slug="$(field slug)"
+          display_name="$(field displayName)"
+          [ -n "$slug" ] || { echo "SKILL.md 缺少 slug 字段" >&2; exit 1; }
+          [ -n "$display_name" ] || { echo "SKILL.md 缺少 displayName 字段" >&2; exit 1; }
+          {
+            echo "slug=$slug"
+            echo "display_name=$display_name"
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
+      # 容器作业的 HOME 是 /github/home，而镜像构建时（HOME=/root）skillhub 装在
+      # /root/.skillhub + /root/.local/bin/skillhub，需要把目录链接到容器 HOME 才能找到 CLI。
+      - name: 链接 SkillHub CLI
         run: |
-          curl -fsSL https://skillhub.cn/install/install.sh | bash -s -- --cli-only
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          [ -d /root/.skillhub ] || { echo "镜像内未找到 /root/.skillhub" >&2; exit 1; }
+          ln -sfn /root/.skillhub "$HOME/.skillhub"
       - name: 验证 SkillHub CLI
         run: skillhub --version
       - name: 登录 SkillHub
@@ -366,6 +349,11 @@ jobs:
   clawhub:
     name: 发布 ClawHub
     runs-on: ubuntu-26.04
+    # 镜像内置 skillhub / clawhub / secure-skills 三个 CLI，无需再安装。
+    container:
+      image: ghcr.io/dtapps/node/skill:26.15.0
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
     needs: [version-gate, release, publish-config]
     if: needs['publish-config'].outputs.clawhub == 'true'
     continue-on-error: true
@@ -386,48 +374,22 @@ jobs:
       - name: 同步 Skill 版本
         id: skill
         run: |
-          SKILL_VERSION="$VERSION" python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          path = Path(os.environ["SKILL_DIR"]) / "SKILL.md"
-          text = path.read_text()
-          parts = text.split("---", 2)
-          if len(parts) != 3 or parts[0].strip():
-              raise SystemExit("SKILL.md 缺少 frontmatter")
-          metadata = parts[1]
-
-          def field(name):
-              match = re.search(
-                  rf"(?m)^{re.escape(name)}:[ \t]*(.*?)[ \t]*$",
-                  metadata,
-              )
-              if match is None or not match.group(1):
-                  raise SystemExit(f"SKILL.md 缺少 {name} 字段")
-              value = match.group(1)
-              if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                  value = value[1:-1]
-              return value
-
-          slug = field("slug")
-          display_name = field("displayName")
-          text, count = re.subn(
-              r"(?m)^version:.*$",
-              f"version: '{os.environ['SKILL_VERSION']}'",
-              text,
-              count=1,
-          )
-          if count != 1:
-              raise SystemExit("SKILL.md 缺少 version 字段")
-          path.write_text(text)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"slug={slug}\n")
-              output.write(f"display_name={display_name}\n")
-              output.write(f"version={os.environ['SKILL_VERSION']}\n")
-          PY
-      - name: 安装 ClawHub CLI
-        run: npm install --global clawhub
+          bash scripts/ci/sync-skill-version.sh "$VERSION" "$SKILL_DIR"
+          file="$SKILL_DIR/SKILL.md"
+          fm_end="$(awk 'NR > 1 && $0 == "---" { print NR; exit }' "$file")"
+          field() {
+            awk -v end="$fm_end" -v name="$1" 'NR <= end && index($0, name ":") == 1 { sub(name ":[ \t]*", ""); print; exit }' "$file" \
+              | sed -E "s/^['\"]//; s/['\"]\$//"
+          }
+          slug="$(field slug)"
+          display_name="$(field displayName)"
+          [ -n "$slug" ] || { echo "SKILL.md 缺少 slug 字段" >&2; exit 1; }
+          [ -n "$display_name" ] || { echo "SKILL.md 缺少 displayName 字段" >&2; exit 1; }
+          {
+            echo "slug=$slug"
+            echo "display_name=$display_name"
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
       - name: 验证 ClawHub CLI
         run: clawhub --help
       - name: 登录 ClawHub
@@ -464,6 +426,11 @@ jobs:
   secure-skills:
     name: 发布 Secure Skills
     runs-on: ubuntu-26.04
+    # 镜像内置 skillhub / clawhub / secure-skills 三个 CLI，无需再安装。
+    container:
+      image: ghcr.io/dtapps/node/skill:26.15.0
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
     needs: [version-gate, release, publish-config]
     if: needs['publish-config'].outputs.secure_skills == 'true'
     continue-on-error: true
@@ -484,48 +451,22 @@ jobs:
       - name: 同步 Skill 版本
         id: skill
         run: |
-          SKILL_VERSION="$VERSION" python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          path = Path(os.environ["SKILL_DIR"]) / "SKILL.md"
-          text = path.read_text()
-          parts = text.split("---", 2)
-          if len(parts) != 3 or parts[0].strip():
-              raise SystemExit("SKILL.md 缺少 frontmatter")
-          metadata = parts[1]
-
-          def field(name):
-              match = re.search(
-                  rf"(?m)^{re.escape(name)}:[ \t]*(.*?)[ \t]*$",
-                  metadata,
-              )
-              if match is None or not match.group(1):
-                  raise SystemExit(f"SKILL.md 缺少 {name} 字段")
-              value = match.group(1)
-              if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                  value = value[1:-1]
-              return value
-
-          slug = field("slug")
-          display_name = field("displayName")
-          text, count = re.subn(
-              r"(?m)^version:.*$",
-              f"version: '{os.environ['SKILL_VERSION']}'",
-              text,
-              count=1,
-          )
-          if count != 1:
-              raise SystemExit("SKILL.md 缺少 version 字段")
-          path.write_text(text)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"slug={slug}\n")
-              output.write(f"display_name={display_name}\n")
-              output.write(f"version={os.environ['SKILL_VERSION']}\n")
-          PY
-      - name: 安装 Secure Skills CLI
-        run: npm install --global secure-skills-cli
+          bash scripts/ci/sync-skill-version.sh "$VERSION" "$SKILL_DIR"
+          file="$SKILL_DIR/SKILL.md"
+          fm_end="$(awk 'NR > 1 && $0 == "---" { print NR; exit }' "$file")"
+          field() {
+            awk -v end="$fm_end" -v name="$1" 'NR <= end && index($0, name ":") == 1 { sub(name ":[ \t]*", ""); print; exit }' "$file" \
+              | sed -E "s/^['\"]//; s/['\"]\$//"
+          }
+          slug="$(field slug)"
+          display_name="$(field displayName)"
+          [ -n "$slug" ] || { echo "SKILL.md 缺少 slug 字段" >&2; exit 1; }
+          [ -n "$display_name" ] || { echo "SKILL.md 缺少 displayName 字段" >&2; exit 1; }
+          {
+            echo "slug=$slug"
+            echo "display_name=$display_name"
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
       - name: 验证 Secure Skills CLI
         run: secure-skills --cli-version
       - name: 登录 Secure Skills

@@ -49,7 +49,7 @@ jobs:
           fetch-depth: 0
       - name: 解析版本号
         id: version
-        uses: dtapps/release-version-action@v1.1.0
+        uses: dtapps/release-version-action@v1.1.1
         with:
           mode: parse
           version: ${{ env.TAG_INPUT }}
@@ -59,7 +59,7 @@ jobs:
       - name: 校验版本号与 Tag
         id: validate
         if: github.event_name == 'workflow_dispatch'
-        uses: dtapps/release-version-action@v1.1.0
+        uses: dtapps/release-version-action@v1.1.1
         with:
           mode: validate
           version: ${{ steps.version.outputs.tag }}

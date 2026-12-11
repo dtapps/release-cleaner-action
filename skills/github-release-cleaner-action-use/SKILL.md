@@ -99,60 +99,11 @@ protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
 
 ## 配置示例
 
-将 Step 合并到项目现有 Job 的 `steps` 中，不要覆盖其他步骤，并确保 Job 已有 `contents: write` 权限。
+各模式的完整示例（预演 → 真实删除、同时清理 Tag、配置文件写法、排障）见 `examples/` 目录。使用时将 Step 合并到项目现有 Job 的 `steps` 中，不要覆盖其他步骤，并确保 Job 已有 `contents: write` 权限。
 
-### 保留 90 天内 Release
-
-```yaml
-- name: 预演 Release 清理
-  uses: dtapps/release-cleaner-action@main
-  with:
-    mode: by_days
-    days: 90
-    delete_git_tag: false
-    dry_run: true
-```
-
-### 保留最近 5 个未受保护 Release
-
-```yaml
-- name: 预演 Release 数量清理
-  uses: dtapps/release-cleaner-action@main
-  with:
-    mode: by_count
-    keep: 5
-    protect: '^(v\d+\.\d+\.\d+|latest|stable|release-.*)$'
-    delete_git_tag: false
-    dry_run: true
-```
-
-### 清理测试版本
-
-```yaml
-- name: 预演测试 Release 清理
-  uses: dtapps/release-cleaner-action@main
-  with:
-    mode: regex
-    regex: '^test-'
-    protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
-    delete_git_tag: false
-    dry_run: true
-```
-
-### 同时清理 Git Tag
-
-Git Tag 删除不可恢复。仅在用户明确要求时开启，并先预演：
-
-```yaml
-- name: 预演 Release 与 Git Tag 清理
-  uses: dtapps/release-cleaner-action@main
-  with:
-    mode: by_days
-    days: 30
-    protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
-    delete_git_tag: true
-    dry_run: true
-```
+- [examples/by_count.md](examples/by_count.md)：按数量保留
+- [examples/by_days.md](examples/by_days.md)：按天数保留
+- [examples/regex.md](examples/regex.md)：按正则匹配
 
 ## 预演与真实删除
 

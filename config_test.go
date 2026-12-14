@@ -115,7 +115,7 @@ func clearActionInputs(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"INPUT_MODE", "INPUT_KEEP", "INPUT_DAYS", "INPUT_REGEX",
-		"INPUT_PROTECT", "INPUT_DELETE_GIT_TAG", "INPUT_DRY_RUN",
+		"INPUT_PROTECT", "INPUT_PREFIX", "INPUT_DELETE_GIT_TAG", "INPUT_DRY_RUN",
 	} {
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatalf("unset %s: %v", key, err)
@@ -127,6 +127,7 @@ func TestReadSettingsResolvesFromConfigFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "release-cleaner.yml")
 	content := `
 protect: '^keep-me$'
+prefix: 'app-'
 dry_run: false
 modes:
   by_count:
@@ -155,6 +156,26 @@ modes:
 		}
 		if s.dryRun || s.sources["dry_run"] != "全局配置" {
 			t.Fatalf("dry_run = %t (%s), want false (全局配置)", s.dryRun, s.sources["dry_run"])
+		}
+		if s.prefix != "app-" || s.sources["prefix"] != "全局配置" {
+			t.Fatalf("prefix = %q (%s), want app- (全局配置)", s.prefix, s.sources["prefix"])
+		}
+	})
+
+	t.Run("prefix in mode section errors", func(t *testing.T) {
+		clearActionInputs(t)
+		badPath := filepath.Join(t.TempDir(), "bad-prefix.yml")
+		if err := os.WriteFile(badPath, []byte("modes:\n  by_count:\n    prefix: 'app-'\n"), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		t.Setenv("INPUT_CONFIG_FILE", badPath)
+		t.Setenv("INPUT_TOKEN", "test-token")
+		t.Setenv("GITHUB_REPOSITORY", "acme/app")
+		t.Setenv("INPUT_MODE", "by_count")
+
+		_, err := readSettings()
+		if err == nil || !strings.Contains(err.Error(), "modes 下不支持 prefix") {
+			t.Fatalf("readSettings() error = %v, want prefix in mode section error", err)
 		}
 	})
 

@@ -31,11 +31,13 @@ func defaultConfigFile() string {
 }
 
 // fileConfig 对应配置文件（全局部分或 modes 下的模式部分）；指针为 nil 表示未设置。
+// prefix 只在全局部分生效，modes 下设置会在参数校验时报错。
 type fileConfig struct {
 	Keep         *int                   `yaml:"keep"`
 	Days         *int                   `yaml:"days"`
 	Regex        *string                `yaml:"regex"`
 	Protect      *string                `yaml:"protect"`
+	Prefix       *string                `yaml:"prefix"`
 	DeleteGitTag *bool                  `yaml:"delete_git_tag"`
 	DryRun       *bool                  `yaml:"dry_run"`
 	Modes        map[string]*fileConfig `yaml:"modes"`
@@ -67,6 +69,13 @@ func (c *fileConfig) protectString() string {
 		return ""
 	}
 	return *c.Protect
+}
+
+func (c *fileConfig) prefixString() string {
+	if c == nil || c.Prefix == nil {
+		return ""
+	}
+	return *c.Prefix
 }
 
 func (c *fileConfig) deleteTagString() string {
@@ -147,6 +156,7 @@ type settings struct {
 	days           int
 	regexPattern   string
 	protectPattern string
+	prefix         string
 	deleteTag      bool
 	dryRun         bool
 	configFile     string
@@ -197,6 +207,11 @@ func readSettings() (settings, error) {
 	daysValue, s.sources["days"] = resolveParam("INPUT_DAYS", "30", modeSection.daysString(), cfgFile.daysString())
 	s.regexPattern, s.sources["regex"] = resolveParam("INPUT_REGEX", "", modeSection.regexString(), cfgFile.regexString())
 	s.protectPattern, s.sources["protect"] = resolveParam("INPUT_PROTECT", `^(v\d+\.\d+\.\d+|latest|stable)$`, modeSection.protectString(), cfgFile.protectString())
+	// prefix 只支持全局配置，不参与 mode 细分覆盖。
+	s.prefix, s.sources["prefix"] = resolveParam("INPUT_PREFIX", "", "", cfgFile.prefixString())
+	if modeSection != nil && modeSection.Prefix != nil {
+		errs = append(errs, "配置文件 modes 下不支持 prefix，请写在全局配置顶层")
+	}
 	deleteTagValue, s.sources["delete_git_tag"] = resolveParam("INPUT_DELETE_GIT_TAG", "false", modeSection.deleteTagString(), cfgFile.deleteTagString())
 	dryRunValue, s.sources["dry_run"] = resolveParam("INPUT_DRY_RUN", "true", modeSection.dryRunString(), cfgFile.dryRunString())
 
@@ -253,6 +268,7 @@ func printSettings(w io.Writer, s settings) {
 	_, _ = fmt.Fprintf(w, "  days=%d（保留天数，%s）\n", s.days, s.sources["days"])
 	_, _ = fmt.Fprintf(w, "  regex=%s（删除匹配正则，%s）\n", s.regexPattern, s.sources["regex"])
 	_, _ = fmt.Fprintf(w, "  protect=%s（保护名单正则，%s）\n", s.protectPattern, s.sources["protect"])
+	_, _ = fmt.Fprintf(w, "  prefix=%s（版本名称前缀，%s）\n", s.prefix, s.sources["prefix"])
 	_, _ = fmt.Fprintf(w, "  delete_git_tag=%t（是否清理 Git Tag，%s）\n", s.deleteTag, s.sources["delete_git_tag"])
 	_, _ = fmt.Fprintf(w, "  dry_run=%t（预演模式，%s）\n", s.dryRun, s.sources["dry_run"])
 	_, _ = fmt.Fprintf(w, "  api_endpoint=%s（API 地址）\n", s.apiEndpoint)

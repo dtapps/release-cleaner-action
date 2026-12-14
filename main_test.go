@@ -65,6 +65,7 @@ func TestPrintSettings(t *testing.T) {
 		days:           30,
 		regexPattern:   "",
 		protectPattern: `^(v\d+\.\d+\.\d+|latest|stable)$`,
+		prefix:         "app-",
 		deleteTag:      true,
 		dryRun:         false,
 		configFile:     ".github/release-cleaner.yml",
@@ -78,6 +79,7 @@ func TestPrintSettings(t *testing.T) {
 			"days":           "全局配置",
 			"regex":          "默认值",
 			"protect":        "默认值",
+			"prefix":         "全局配置",
 			"delete_git_tag": "ci",
 			"dry_run":        "ci",
 		},
@@ -90,6 +92,7 @@ func TestPrintSettings(t *testing.T) {
 		"mode=by_count（清理模式，ci）",
 		"keep=5（保留数量，mode 配置）",
 		"days=30（保留天数，全局配置）",
+		"prefix=app-（版本名称前缀，全局配置）",
 		"delete_git_tag=true（是否清理 Git Tag，ci）",
 		"dry_run=false（预演模式，ci）",
 		"api_endpoint=https://api.github.com",
@@ -158,6 +161,18 @@ func TestRunDryRunFromEnvironment(t *testing.T) {
 	}
 	if len(api.deleted) != 0 {
 		t.Fatalf("deleted = %v, want empty in dry-run", api.deleted)
+	}
+}
+
+func TestRunWithPrefixSetting(t *testing.T) {
+	api := &runTestAPI{}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "by_count", "5", "^$", "false", "true")
+	t.Setenv("INPUT_PREFIX", "app-")
+
+	if err := run(io.Discard, io.Discard); err != nil {
+		t.Fatalf("run() error = %v", err)
 	}
 }
 
@@ -329,6 +344,7 @@ func setRunEnv(t *testing.T, apiURL, mode, keep, protect, deleteTag, dryRun stri
 	t.Setenv("INPUT_DAYS", "30")
 	t.Setenv("INPUT_REGEX", "")
 	t.Setenv("INPUT_PROTECT", protect)
+	t.Setenv("INPUT_PREFIX", "")
 	t.Setenv("INPUT_DELETE_GIT_TAG", deleteTag)
 	t.Setenv("INPUT_DRY_RUN", dryRun)
 	setEmptyConfigFile(t)

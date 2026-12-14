@@ -81,16 +81,17 @@ jobs:
 
 > 与 CNB 版参数一一对应，仅将 `settings:` 改为 `with:`。
 
-| 参数             | 类型    | 默认值     | 说明                                                                                                       |
-|------------------|---------|------------|------------------------------------------------------------------------------------------------------------|
-| `mode`           | string  | `by_count` | 清理模式：`by_count` / `by_days` / `regex`                                                                 |
-| `config_file`    | string  | 自动读取   | YAML 配置文件路径（仅 `.yml` / `.yaml`）；未传入时自动读取默认配置文件，不存在则忽略，详见下方「配置文件」 |
-| `keep`           | number  | `5`        | `by_count` 模式下保留最近多少个版本，必须是非负整数                                                        |
-| `days`           | number  | `30`       | `by_days` 模式下保留多少天内的版本，必须是非负整数                                                         |
-| `regex`          | string  | `""`       | `regex` 模式下匹配要删除的版本名正则，模式为 `regex` 时必填                                                |
-| `protect`        | string  | 见下方     | 保护名单正则，匹配的版本不会被删除                                                                         |
-| `delete_git_tag` | boolean | `false`    | 是否按相同规则独立清理 Git Tag（不可恢复）                                                                 |
-| `dry_run`        | boolean | `true`     | 预演模式，只列出不执行删除                                                                                 |
+| 参数             | 类型    | 默认值     | 说明                                                                                                                                                                                        |
+|------------------|---------|------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `mode`           | string  | `by_count` | 清理模式：`by_count` / `by_days` / `regex`                                                                                                                                                  |
+| `config_file`    | string  | 自动读取   | YAML 配置文件路径（仅 `.yml` / `.yaml`）；未传入时自动读取默认配置文件，不存在则忽略，详见下方「配置文件」                                                                                  |
+| `keep`           | number  | `5`        | `by_count` 模式下保留最近多少个版本，必须是非负整数                                                                                                                                         |
+| `days`           | number  | `30`       | `by_days` 模式下保留多少天内的版本，必须是非负整数                                                                                                                                          |
+| `regex`          | string  | `""`       | `regex` 模式下匹配要删除的版本名正则，模式为 `regex` 时必填                                                                                                                                 |
+| `protect`        | string  | 见下方     | 保护名单正则，匹配的版本不会被删除                                                                                                                                                          |
+| `prefix`         | string  | `""`       | 版本名称前缀；非空时只处理该前缀的 Release 与 Git Tag（如 `lib-`），且 `protect` / `regex` 匹配去掉前缀后的名称部分；为空时 `by_count` / `by_days` 自动跳过「前缀-v版本号」形式的子项目版本 |
+| `delete_git_tag` | boolean | `false`    | 是否按相同规则独立清理 Git Tag（不可恢复）                                                                                                                                                  |
+| `dry_run`        | boolean | `true`     | 预演模式，只列出不执行删除                                                                                                                                                                  |
 
 GitHub 平台额外提供一个 `token` 参数，默认值为 `${{ github.token }}`，一般无需显式传入；如需使用 PAT 或其他 Token，可通过 `with.token` 覆盖。
 
@@ -108,6 +109,7 @@ with:
 ```yaml
 # 全局配置（对所有模式生效）
 protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+prefix: 'lib-'
 delete_git_tag: false
 dry_run: true
 
@@ -120,6 +122,8 @@ modes:
   regex:
     regex: '^test-'
 ```
+
+`prefix` 只支持全局配置，写在 `modes` 下会报错。
 
 参数优先级从高到低：
 
@@ -164,9 +168,28 @@ with:
   protect: '^(v\d+\.\d+\.\d+)$'
 ```
 
+### 按名称前缀清理子项目（prefix）
+
+仓库里同时存在多个子项目的版本（如 `lib-v1.0.0-beta.4`、`cli-v2.0.0`）时，用 `prefix` 只清理指定前缀的版本，其余子项目完全不参与筛选。设置 `prefix: 'lib-'` 后：
+
+- 只有名称以 `lib-` 开头的 Release 和 Git Tag 参与清理，其余版本即使缺少时间也不会导致任务报错。
+- `protect` 和 `regex` 匹配的是去掉前缀后的名称部分：`protect: '^(v\d+\.\d+\.\d+|latest|stable)$'` 保护的是 `lib-v1.0.0`、`lib-latest` 等。
+- `by_count` 的保留数量、`by_days` 的保留天数都只统计前缀内的版本。
+
+`prefix` 为空时也有兜底保护：`by_count` / `by_days` 会自动跳过名称符合「前缀-v版本号」形式的子项目版本（如 `lib-v1.0.0`、`cli-v2.0.0-beta.1`，裸版本 `v1.0.0` / `latest` / `stable` 不受影响），日志会标注跳过数量，避免批量清理误删子项目；`regex` 模式按显式正则匹配、不跳过（写 `^lib-` 就能删 `lib-` 开头的版本）。
+
+```yaml
+with:
+  mode: by_count
+  keep: 5
+  prefix: 'lib-'
+  protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+  dry_run: true
+```
+
 ### Release 与 Git Tag 数量不一致
 
-开启 `delete_git_tag: true` 后，Release 和 Git Tag 会分别获取、分别按相同的 `mode` / `keep` / `days` / `regex` / `protect` 规则筛选并删除，不会按列表下标或数量强行配对。因此，只有 Tag 没有 Release 的版本也会参与清理。
+开启 `delete_git_tag: true` 后，Release 和 Git Tag 会分别获取、分别按相同的 `prefix` / `mode` / `keep` / `days` / `regex` / `protect` 规则筛选并删除，不会按列表下标或数量强行配对。因此，只有 Tag 没有 Release 的版本也会参与清理。
 
 `by_count` 和 `by_days` 模式下，同名 Tag 优先使用 Release 的创建时间；没有对应 Release 的 Tag 使用其指向提交的提交时间。若未受保护的 Tag 无法获取时间，任务会报错停止，避免误删。
 
@@ -285,6 +308,7 @@ func cleanup(ctx context.Context, token string) error {
 		Mode:      cleaner.ModeByCount, // 或 cleaner.ModeByDays / cleaner.ModeRegex
 		Keep:      5,
 		Protect:   `^(v\d+\.\d+\.\d+|latest|stable)$`,
+		Prefix:    "lib-", // 可选，只清理该前缀的版本；为空时不做前缀过滤
 		DeleteTag: true,
 		DryRun:    true,
 		Location:  time.Local,

@@ -4,6 +4,7 @@
 
 # 全局配置（对所有模式生效）
 protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+# prefix: 'lib-' # 版本名称前缀，非空时只清理该前缀的版本（只能写在全局配置，modes 下会报错）
 delete_git_tag: false
 dry_run: true # 预演确认无误后再改为 false
 

@@ -34,6 +34,10 @@ inputs:
     description: '保护名单正则，匹配的版本不会被删除；留空表示不保护任何版本'
     required: false
     default: '^(v\d+\.\d+\.\d+|latest|stable)$'
+  prefix:
+    description: '版本名称前缀，非空时只处理该前缀的 Release 与 Git Tag（如 lib-），protect 与 regex 匹配去掉前缀后的名称部分；为空时 by_count / by_days 自动跳过「前缀-v版本号」形式的子项目版本'
+    required: false
+    default: ''
   delete_git_tag:
     description: '是否按相同规则独立清理 Git Tag（不可恢复）'
     required: false

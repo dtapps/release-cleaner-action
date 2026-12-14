@@ -52,6 +52,7 @@ func run(stdout, stderr io.Writer) error {
 		Days:      s.days,
 		Regex:     s.regexPattern,
 		Protect:   s.protectPattern,
+		Prefix:    s.prefix,
 		DeleteTag: s.deleteTag,
 		DryRun:    s.dryRun,
 		Location:  location,

@@ -38,7 +38,8 @@ type Options struct {
 	Keep      int            // by_count 模式下保留最近多少个版本
 	Days      int            // by_days 模式下保留多少天内的版本
 	Regex     string         // regex 模式下匹配要删除的版本名
-	Protect   string         // 保护名单正则，匹配的版本不会被删除；留空表示不保护
+	Protect   string         // 保护名单正则，匹配的版本不会被删除；留空表示不保护；设置 Prefix 时匹配去掉前缀后的名称
+	Prefix    string         // 版本名称前缀；非空时只处理该前缀的 Release 与 Git Tag，为空表示不过滤
 	DeleteTag bool           // 是否按相同规则独立清理 Git Tag
 	DryRun    bool           // 预演模式，只列出候选版本而不执行删除
 	Location  *time.Location // 时区，nil 时使用 time.Local，仍为空时回退 UTC
@@ -99,28 +100,49 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		out = io.Discard
 	}
 
+	// 设置 prefix 时，protect 与 regex 匹配的是去掉前缀后的名称部分。
+	protectPattern, matchPattern := opts.Protect, opts.Regex
+	if opts.Prefix != "" {
+		if protectPattern != "" {
+			protectPattern = wrapPatternWithPrefix(opts.Prefix, protectPattern)
+		}
+		if matchPattern != "" {
+			matchPattern = wrapPatternWithPrefix(opts.Prefix, matchPattern)
+		}
+	}
+
 	var protectRegex *regexp.Regexp
-	if opts.Protect != "" {
+	if protectPattern != "" {
 		var err error
-		protectRegex, err = regexp.Compile(opts.Protect)
+		protectRegex, err = regexp.Compile(protectPattern)
 		if err != nil {
 			return result, fmt.Errorf("参数 protect 正则非法: %w", err)
 		}
 	}
 	var matchRegex *regexp.Regexp
-	if opts.Regex != "" {
+	if matchPattern != "" {
 		var err error
-		matchRegex, err = regexp.Compile(opts.Regex)
+		matchRegex, err = regexp.Compile(matchPattern)
 		if err != nil {
 			return result, fmt.Errorf("参数 regex 正则非法: %w", err)
 		}
 	}
 
+	// prefix 为空且非 regex 模式时，自动跳过「前缀-v版本号」形式的子项目版本（如 lib-v1.0.0），
+	// 避免未指定前缀的批量清理误删子项目；regex 模式按用户正则显式匹配，不做该保护。
+	skipPrefixed := opts.Prefix == "" && mode != ModeRegex
+
 	releases, err := fetchAllReleases(ctx, opts.Client, opts.Owner, opts.Repo)
 	if err != nil {
 		return result, fmt.Errorf("获取 Release 列表失败: %w", err)
 	}
-	_, _ = fmt.Fprintf(out, "共发现 %d 个 Release\n", len(releases))
+	releases = filterReleasesByPrefix(releases, opts.Prefix)
+	if skipPrefixed {
+		var skipped int
+		releases, skipped = excludePrefixedReleases(releases)
+		logSkippedPrefixed(out, "Release", skipped)
+	}
+	logFoundCount(out, "Release", len(releases), opts.Prefix)
 
 	var tags []Tag
 	if opts.DeleteTag {
@@ -128,7 +150,13 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		if err != nil {
 			return result, fmt.Errorf("获取 Git Tag 列表失败: %w", err)
 		}
-		_, _ = fmt.Fprintf(out, "共发现 %d 个 Git Tag\n", len(tags))
+		tags = filterTagsByPrefix(tags, opts.Prefix)
+		if skipPrefixed {
+			var skipped int
+			tags, skipped = excludePrefixedTags(tags)
+			logSkippedPrefixed(out, "Git Tag", skipped)
+		}
+		logFoundCount(out, "Git Tag", len(tags), opts.Prefix)
 		if mode != ModeRegex {
 			if err := populateTagCreatedAt(ctx, opts.Client, opts.Owner, opts.Repo, tags, releases, location, protectRegex); err != nil {
 				return result, fmt.Errorf("获取 Git Tag 时间失败: %w", err)
@@ -346,4 +374,88 @@ func deleteTagWithRetry(stdout io.Writer, ctx context.Context, client *github.Cl
 		err = deleteGitTag(ctx, client, owner, repo, tag)
 	}
 	return err
+}
+
+// wrapPatternWithPrefix 把用户正则包裹上名称前缀：前缀模式下 protect 与 regex
+// 匹配的是去掉前缀后的名称部分，因此去掉正则首部的 ^ 后拼上字面前缀；
+// 尾部的 $ 等锚点保留，由用户正则自行控制结束位置。
+func wrapPatternWithPrefix(prefix, pattern string) string {
+	inner := strings.TrimPrefix(pattern, "^")
+	return "^" + regexp.QuoteMeta(prefix) + "(?:" + inner + ")"
+}
+
+// filterReleasesByPrefix 只保留 TagName 命中前缀的 Release；前缀为空时原样返回。
+func filterReleasesByPrefix(releases []Release, prefix string) []Release {
+	if prefix == "" {
+		return releases
+	}
+	filtered := make([]Release, 0, len(releases))
+	for _, release := range releases {
+		if strings.HasPrefix(release.TagName, prefix) {
+			filtered = append(filtered, release)
+		}
+	}
+	return filtered
+}
+
+// filterTagsByPrefix 只保留 Name 命中前缀的 Git Tag；前缀为空时原样返回。
+func filterTagsByPrefix(tags []Tag, prefix string) []Tag {
+	if prefix == "" {
+		return tags
+	}
+	filtered := make([]Tag, 0, len(tags))
+	for _, tag := range tags {
+		if strings.HasPrefix(tag.Name, prefix) {
+			filtered = append(filtered, tag)
+		}
+	}
+	return filtered
+}
+
+// prefixedVersionPattern 匹配「名称前缀-v版本号」形式的版本名（如 lib-v1.0.0、cli-v2.0.0-beta.1）。
+// v1.0.0 / latest / stable 等裸版本名不会命中；设置 prefix 时按前缀精确过滤，不使用该规则。
+var prefixedVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*-v\d+\.\d+`)
+
+// excludePrefixedReleases 跳过名称命中「前缀-v版本号」的 Release，返回过滤后的列表和跳过数量。
+func excludePrefixedReleases(releases []Release) ([]Release, int) {
+	filtered := make([]Release, 0, len(releases))
+	skipped := 0
+	for _, release := range releases {
+		if prefixedVersionPattern.MatchString(release.TagName) {
+			skipped++
+			continue
+		}
+		filtered = append(filtered, release)
+	}
+	return filtered, skipped
+}
+
+// excludePrefixedTags 跳过名称命中「前缀-v版本号」的 Git Tag，返回过滤后的列表和跳过数量。
+func excludePrefixedTags(tags []Tag) ([]Tag, int) {
+	filtered := make([]Tag, 0, len(tags))
+	skipped := 0
+	for _, tag := range tags {
+		if prefixedVersionPattern.MatchString(tag.Name) {
+			skipped++
+			continue
+		}
+		filtered = append(filtered, tag)
+	}
+	return filtered, skipped
+}
+
+// logSkippedPrefixed 打印因未设置 prefix 而自动跳过的带前缀版本数量。
+func logSkippedPrefixed(out io.Writer, kind string, count int) {
+	if count > 0 {
+		_, _ = fmt.Fprintf(out, "跳过 %d 个带名称前缀的 %s（未设置 prefix）\n", count, kind)
+	}
+}
+
+// logFoundCount 打印过滤后的版本数量；设置了前缀时在日志中标注过滤行为。
+func logFoundCount(out io.Writer, kind string, count int, prefix string) {
+	if prefix != "" {
+		_, _ = fmt.Fprintf(out, "按前缀 %s 过滤后共发现 %d 个 %s\n", prefix, count, kind)
+		return
+	}
+	_, _ = fmt.Fprintf(out, "共发现 %d 个 %s\n", count, kind)
 }

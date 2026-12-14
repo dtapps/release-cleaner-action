@@ -261,11 +261,50 @@ jobs:
           category: General
           skip_versions: nightly
 
+  # 判断 SKILL_DIR 相比上一个 Tag 是否有更新，避免每次发版都重复发布未变化的 Skill。
+  skill-diff:
+    name: 检查 Skill 是否有更新
+    runs-on: ubuntu-26.04
+    needs: version-gate
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs['version-gate'].outputs.tag }}
+          fetch-depth: 0 # 需要完整 Tag 历史来对比上一个 Tag
+      - name: 对比上一个 Tag
+        id: diff
+        env:
+          TAG: ${{ needs['version-gate'].outputs.tag }}
+        run: |
+          # 找当前 Tag 之前最近的一个 Tag；找不到（首次发布）按有更新处理。
+          prev=""
+          for t in $(git for-each-ref --sort=-creatordate --format '%(refname:short)' refs/tags); do
+            [ "$t" = "$TAG" ] && continue
+            if git merge-base --is-ancestor "$t" "$TAG" 2>/dev/null; then
+              prev="$t"
+              break
+            fi
+          done
+          if [ -z "$prev" ]; then
+            echo "没有更早的 Tag，$SKILL_DIR 按有更新处理"
+            changed=true
+          elif git diff --quiet "$prev" "$TAG" -- "$SKILL_DIR"; then
+            echo "$SKILL_DIR 自 $prev 以来没有更新"
+            changed=false
+          else
+            echo "$SKILL_DIR 自 $prev 以来有更新"
+            changed=true
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
   # 三个发布平台的 Token 合并成一次检查，供下游 job 用 if 跳过。
   publish-config:
     name: 检查发布平台 Token
     runs-on: ubuntu-26.04
-    needs: version-gate
+    needs: [version-gate, skill-diff]
     continue-on-error: true
     outputs:
       skillhub: ${{ steps.check.outputs.skillhub }}
@@ -278,10 +317,11 @@ jobs:
           SKILLHUB_TOKEN: ${{ secrets.SKILLHUB_TOKEN }}
           CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
           SECURE_SKILLS_TOKEN: ${{ secrets.SECURE_SKILLS_TOKEN }}
+          SKILL_CHANGED: ${{ needs.skill-diff.outputs.changed }}
         run: |
-          [ -n "$SKILLHUB_TOKEN" ] && echo "skillhub=true" >> "$GITHUB_OUTPUT" || echo "skillhub=false" >> "$GITHUB_OUTPUT"
-          [ -n "$CLAWHUB_TOKEN" ] && echo "clawhub=true" >> "$GITHUB_OUTPUT" || echo "clawhub=false" >> "$GITHUB_OUTPUT"
-          [ -n "$SECURE_SKILLS_TOKEN" ] && echo "secure_skills=true" >> "$GITHUB_OUTPUT" || echo "secure_skills=false" >> "$GITHUB_OUTPUT"
+          [ -n "$SKILLHUB_TOKEN" ] && [ "$SKILL_CHANGED" = "true" ] && echo "skillhub=true" >> "$GITHUB_OUTPUT" || echo "skillhub=false" >> "$GITHUB_OUTPUT"
+          [ -n "$CLAWHUB_TOKEN" ] && [ "$SKILL_CHANGED" = "true" ] && echo "clawhub=true" >> "$GITHUB_OUTPUT" || echo "clawhub=false" >> "$GITHUB_OUTPUT"
+          [ -n "$SECURE_SKILLS_TOKEN" ] && [ "$SKILL_CHANGED" = "true" ] && echo "secure_skills=true" >> "$GITHUB_OUTPUT" || echo "secure_skills=false" >> "$GITHUB_OUTPUT"
 
   skillhub:
     name: 发布 SkillHub

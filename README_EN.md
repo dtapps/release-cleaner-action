@@ -82,16 +82,17 @@ jobs:
 
 > These parameters correspond one-to-one with the CNB version; only `settings:` is replaced by `with:`.
 
-| Parameter        | Type    | Default       | Description                                                                                                                                    |
-|------------------|---------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------|
-| `mode`           | string  | `by_count`    | Cleanup mode: `by_count` / `by_days` / `regex`                                                                                                 |
-| `config_file`    | string  | Auto-detected | YAML config file path (`.yml` / `.yaml` only); when omitted, the default config file is read and a missing file is ignored (see "Config File") |
-| `keep`           | number  | `5`           | In `by_count` mode, how many recent versions to keep; must be a non-negative integer                                                           |
-| `days`           | number  | `30`          | In `by_days` mode, how many days of versions to keep; must be a non-negative integer                                                           |
-| `regex`          | string  | `""`          | In `regex` mode, the regex matching version names to delete; required when `mode` is `regex`                                                   |
-| `protect`        | string  | see below     | Protection regex; matching versions are never deleted                                                                                          |
-| `delete_git_tag` | boolean | `false`       | Whether to clean up Git Tags independently with the same rules (irreversible)                                                                  |
-| `dry_run`        | boolean | `true`        | Dry-run mode: list versions only, do not delete them                                                                                           |
+| Parameter        | Type    | Default       | Description                                                                                                                                                                                                                                                                      |
+|------------------|---------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `mode`           | string  | `by_count`    | Cleanup mode: `by_count` / `by_days` / `regex`                                                                                                                                                                                                                                   |
+| `config_file`    | string  | Auto-detected | YAML config file path (`.yml` / `.yaml` only); when omitted, the default config file is read and a missing file is ignored (see "Config File")                                                                                                                                   |
+| `keep`           | number  | `5`           | In `by_count` mode, how many recent versions to keep; must be a non-negative integer                                                                                                                                                                                             |
+| `days`           | number  | `30`          | In `by_days` mode, how many days of versions to keep; must be a non-negative integer                                                                                                                                                                                             |
+| `regex`          | string  | `""`          | In `regex` mode, the regex matching version names to delete; required when `mode` is `regex`                                                                                                                                                                                     |
+| `protect`        | string  | see below     | Protection regex; matching versions are never deleted                                                                                                                                                                                                                            |
+| `prefix`         | string  | `""`          | Version name prefix; when non-empty only Releases and Git Tags with this prefix are handled (e.g. `lib-`), and `protect` / `regex` match the name with the prefix stripped; when empty, `by_count` / `by_days` automatically skip sub-project versions of the form `prefix-vX.Y` |
+| `delete_git_tag` | boolean | `false`       | Whether to clean up Git Tags independently with the same rules (irreversible)                                                                                                                                                                                                    |
+| `dry_run`        | boolean | `true`        | Dry-run mode: list versions only, do not delete them                                                                                                                                                                                                                             |
 
 On GitHub, an additional `token` parameter is available. It defaults to `${{ github.token }}` and normally does not need to be set; use `with.token` to override it with a PAT or another token.
 
@@ -109,6 +110,7 @@ In addition to `with` parameters, you can manage parameters with a YAML config f
 ```yaml
 # Global configuration (applies to all modes)
 protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+prefix: 'lib-'
 delete_git_tag: false
 dry_run: true
 
@@ -121,6 +123,8 @@ modes:
   regex:
     regex: '^test-'
 ```
+
+`prefix` is only supported in the global configuration; placing it under `modes` is an error.
 
 Parameter priority, from highest to lowest:
 
@@ -165,9 +169,28 @@ with:
   protect: '^(v\d+\.\d+\.\d+)$'
 ```
 
+### Clean Up Sub-Projects by Name Prefix (prefix)
+
+When a repository contains versions of several sub-projects (e.g. `lib-v1.0.0-beta.4`, `cli-v2.0.0`), use `prefix` to clean up only versions with the given prefix; other sub-projects are not considered at all. With `prefix: 'lib-'`:
+
+- Only Releases and Git Tags whose names start with `lib-` are cleaned up; other versions never cause errors, even if their times cannot be determined.
+- `protect` and `regex` match the name with the prefix stripped: `protect: '^(v\d+\.\d+\.\d+|latest|stable)$'` protects `lib-v1.0.0`, `lib-latest`, etc.
+- The keep count of `by_count` and the keep days of `by_days` only count versions within the prefix.
+
+When `prefix` is empty there is a fallback protection: `by_count` / `by_days` automatically skip sub-project versions whose names match the `prefix-vX.Y` form (e.g. `lib-v1.0.0`, `cli-v2.0.0-beta.1`; bare `v1.0.0` / `latest` / `stable` are unaffected) and log the number skipped, so bulk cleanup does not delete sub-projects by accident. `regex` mode matches the explicit regex and does not skip (writing `^lib-` deletes versions starting with `lib-`).
+
+```yaml
+with:
+  mode: by_count
+  keep: 5
+  prefix: 'lib-'
+  protect: '^(v\d+\.\d+\.\d+|latest|stable)$'
+  dry_run: true
+```
+
 ### Unequal Numbers of Releases and Git Tags
 
-When `delete_git_tag: true` is set, Releases and Git Tags are fetched separately and each is filtered and deleted by the same `mode` / `keep` / `days` / `regex` / `protect` rules. Versions are never paired by list index or count, so tag-only versions are also included in cleanup.
+When `delete_git_tag: true` is set, Releases and Git Tags are fetched separately and each is filtered and deleted by the same `prefix` / `mode` / `keep` / `days` / `regex` / `protect` rules. Versions are never paired by list index or count, so tag-only versions are also included in cleanup.
 
 In `by_count` and `by_days` modes, a Tag with the same name as a Release uses the Release's creation time first; a Tag without a matching Release uses the commit time of the commit it points to. If the time of an unprotected Tag cannot be determined, the task stops with an error to avoid accidental deletion.
 
@@ -286,6 +309,7 @@ func cleanup(ctx context.Context, token string) error {
 		Mode:      cleaner.ModeByCount, // or cleaner.ModeByDays / cleaner.ModeRegex
 		Keep:      5,
 		Protect:   `^(v\d+\.\d+\.\d+|latest|stable)$`,
+		Prefix:    "lib-", // optional: only handle versions with this prefix; empty means no prefix filter
 		DeleteTag: true,
 		DryRun:    true,
 		Location:  time.Local,

@@ -1,0 +1,84 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // 定位：由 Mend 官方托管的 Renovate App（Community Cloud 免费版）运行，
+  //       与 Dependabot 同时生效，自动创建依赖更新 PR。
+  // 调度：App 每 4 小时检查一次活跃仓库，无需仓库内 workflow 或自备 token。
+  // 范围：Go 后端（GitHub Action 的 Docker 容器实现）+ GitHub Actions +
+  //       Dockerfile 基础镜像；标签由 sync-labels.yml 从本文件自动同步。
+  extends: ["config:recommended"],
+  // 实际调度频率由 Renovate App 决定（Community Cloud 每 4 小时一次）；这里不额外限制时段。
+  timezone: "Asia/Shanghai",
+  schedule: ["at any time"],
+  // Go 依赖与 GitHub Actions 更新较频繁，限速避免一次性刷屏（漏洞修复 PR 不受此限制）。
+  prConcurrentLimit: 5,
+  prHourlyLimit: 2,
+  // 与仓库现有提交风格保持一致：build(deps): bump xxx
+  // commitMessagePrefix 优先于语义化提交配置，这里直接覆盖前缀。
+  commitMessagePrefix: "build(deps):",
+  commitMessageAction: "bump",
+  // major 单独 PR 便于人工评估破坏性变更；minor/patch 按包合并（默认行为，显式声明）。
+  separateMajorMinor: true,
+  separateMinorPatch: false,
+  // 集中查看待处理更新；只扫描项目实际使用的三类依赖。
+  dependencyDashboard: true,
+  // 自动创建 PR，与 Dependabot 同时生效（不再等待 Dashboard 人工勾选）。
+  dependencyDashboardApproval: false,
+  dependencyDashboardTitle: "依赖更新面板（Renovate）",
+  dependencyDashboardHeader: "Dependabot 与 Renovate 同时生效；本面板集中查看 Renovate 待处理的依赖更新。",
+  dependencyDashboardFooter: "Renovate 会在满足与 dependabot.yml 相同的冷却时间后自动创建 PR。",
+  enabledManagers: ["gomod", "github-actions", "dockerfile"],
+  // dependencies 与 dependabot.yml 同名（同一套标签）；renovate 用来区分来源，
+  // 两个机器人同时生效时按这个标签能单独筛出 Renovate 开的 PR。
+  labels: ["dependencies", "renovate"],
+  // 依赖更新 PR 一律人工确认后合并（检查项见 .github/workflows/push.yml）。
+  automerge: false,
+  packageRules: [
+    // ---------- Go ----------
+    {
+      matchManagers: ["gomod"],
+      postUpdateOptions: ["gomodTidy"],
+      addLabels: ["go"],
+    },
+    {
+      matchManagers: ["gomod"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "Go 依赖（非 major）",
+    },
+    // go-querystring 是 go-github 的间接依赖，两者同版本联动，合并到同一个 PR。
+    {
+      matchManagers: ["gomod"],
+      matchPackageNames: [
+        "github.com/google/go-github/**",
+        "github.com/google/go-querystring",
+      ],
+      groupName: "go-github 及间接依赖（同步升级）",
+    },
+    // Go 版本需与 CI 镜像 ghcr.io/dtapps/golang:latest 同步，不接受单独改 go.mod；
+    // Dockerfile 中的 golang 基础镜像也一并禁用更新（见文件末尾规则）。
+    {
+      matchManagers: ["gomod"],
+      matchDepTypes: ["golang", "toolchain"],
+      enabled: false,
+    },
+    // ---------- GitHub Actions ----------
+    {matchManagers: ["github-actions"], addLabels: ["github-actions"]},
+    {
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "GitHub Actions（非 major）",
+    },
+    // ---------- Docker ----------
+    {matchManagers: ["dockerfile"], addLabels: ["docker"]},
+    {
+      matchManagers: ["dockerfile"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "Docker 基础镜像（非 major）",
+    },
+    // Dockerfile 的 golang 构建镜像需与 go.mod 及 CI 镜像同步，禁止单独升级。
+    {
+      matchManagers: ["dockerfile"],
+      matchPackageNames: ["ghcr.io/dtapps/golang"],
+      enabled: false,
+    },
+  ],
+}

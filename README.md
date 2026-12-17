@@ -2,7 +2,7 @@
 
 [![GitHub 访问](https://visitor-badge.laobi.icu/badge?page_id=github/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![GitHub 最新版本](https://img.shields.io/github/v/release/dtapps/release-cleaner-action?style=flat)](https://github.com/dtapps/release-cleaner-action/releases) [![GitHub 距离上次发布](https://img.shields.io/github/release-date/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![GHCR 拉取次数](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fdtapps%2Frelease-cleaner-action%2Frelease-cleaner-action&query=downloadCount&label=ghcr%20pulls&logo=docker&logoColor=white&color=2496ed)](https://github.com/dtapps/release-cleaner-action/pkgs/container/release-cleaner-action) [![GitHub 仓库年龄](https://img.shields.io/github/created-at/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![Go 版本](https://img.shields.io/github/go-mod/go-version/dtapps/release-cleaner-action?style=flat)](https://go.dev/) [![许可证](https://img.shields.io/github/license/dtapps/release-cleaner-action?style=flat)](LICENSE)
 
-自动清理 GitHub 仓库中的旧版本 Release，支持按数量、天数、正则匹配三种模式；开启 `delete_git_tag` 后，还会按相同规则独立清理 Git Tag。参数与 [CNB 版 release-cleaner](https://cnb.cool/dtapp/plugins/release-cleaner) 保持一致，方便在两个平台间迁移。
+自动清理 GitHub 仓库中的旧版本 Release，支持按数量、天数、正则匹配三种模式；开启 `delete_git_tag` 后，还会按相同规则独立清理 Git Tag。
 
 ## 功能特性
 

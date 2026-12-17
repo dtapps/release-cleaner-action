@@ -384,7 +384,18 @@ jobs:
       - name: 预检 Skill
         run: skillhub publish "$SKILL_DIR" --dry-run
       - name: 发布 Skill
-        run: skillhub publish "$SKILL_DIR" --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
+        run: |
+          set -eu
+          # 连续发布会被限流（发布频率过高），失败时隔一段再重试一次
+          retry_wait="${PUBLISH_RETRY_WAIT:-60}"
+          publish_one() {
+            skillhub publish "$SKILL_DIR" --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
+          }
+          publish_one || {
+            echo "发布失败，等待 $retry_wait 秒后重试一次：$SKILL_DIR"
+            sleep "$retry_wait"
+            publish_one
+          }
 
   clawhub:
     name: 发布 ClawHub
@@ -456,12 +467,22 @@ jobs:
           SKILL_NAME: ${{ steps.skill.outputs.display_name }}
           SKILL_VERSION: ${{ steps.skill.outputs.version }}
         run: |
-          clawhub skill publish "$SKILL_DIR" \
-            --slug "$SKILL_SLUG" \
-            --name "$SKILL_NAME" \
-            --version "$SKILL_VERSION" \
-            --tags "$SKILL_TAGS" \
-            --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
+          set -eu
+          # 连续发布会被限流（发布频率过高），失败时隔一段再重试一次
+          retry_wait="${PUBLISH_RETRY_WAIT:-60}"
+          publish_one() {
+            clawhub skill publish "$SKILL_DIR" \
+              --slug "$SKILL_SLUG" \
+              --name "$SKILL_NAME" \
+              --version "$SKILL_VERSION" \
+              --tags "$SKILL_TAGS" \
+              --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
+          }
+          publish_one || {
+            echo "发布失败，等待 $retry_wait 秒后重试一次：$SKILL_DIR"
+            sleep "$retry_wait"
+            publish_one
+          }
 
   secure-skills:
     name: 发布 Secure Skills
@@ -521,8 +542,18 @@ jobs:
           SKILL_NAME: ${{ steps.skill.outputs.display_name }}
           SKILL_VERSION: ${{ steps.skill.outputs.version }}
         run: |
-          secure-skills publish "$SKILL_DIR" \
-            --slug "$SKILL_SLUG" \
-            --name "$SKILL_NAME" \
-            --version "$SKILL_VERSION" \
-            --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
+          set -eu
+          # 连续发布会被限流（发布频率过高），失败时隔一段再重试一次
+          retry_wait="${PUBLISH_RETRY_WAIT:-60}"
+          publish_one() {
+            secure-skills publish "$SKILL_DIR" \
+              --slug "$SKILL_SLUG" \
+              --name "$SKILL_NAME" \
+              --version "$SKILL_VERSION" \
+              --changelog "发布 $TAG（$VERSION_TYPE / $CHANNEL，version=$VERSION）"
+          }
+          publish_one || {
+            echo "发布失败，等待 $retry_wait 秒后重试一次：$SKILL_DIR"
+            sleep "$retry_wait"
+            publish_one
+          }

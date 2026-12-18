@@ -10,6 +10,10 @@ inputs:
     description: 'GitHub Token，需要 contents: write 权限（用于删除 Release 和 Git Tag）'
     required: false
     default: ${{ github.token }}
+  cli_version:
+    description: '要执行的 CLI 版本，填 Release tag（如 v1.2.3）；latest 表示最新正式版'
+    required: false
+    default: 'latest'
   mode:
     description: '清理模式：by_count / by_days / regex'
     required: false
@@ -48,5 +52,28 @@ inputs:
     default: 'true'
 
 runs:
-  using: 'docker'
-  image: 'Dockerfile'
+  using: 'composite'
+  steps:
+    # 下载当前平台对应的 Release 附件（归档里的静态二进制），不解压到仓库目录。
+    - name: 下载 CLI
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli_version }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "${{ github.action_path }}/scripts/action/download.sh"
+    # Composite Action 不会自动注入 INPUT_*，这里按 Docker Action 的规则显式映射，
+    # 保证配置文件与 with 参数的优先级逻辑完全一致。
+    - name: 清理旧版本
+      shell: bash
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_CONFIG_FILE: ${{ inputs.config_file }}
+        INPUT_KEEP: ${{ inputs.keep }}
+        INPUT_DAYS: ${{ inputs.days }}
+        INPUT_REGEX: ${{ inputs.regex }}
+        INPUT_PROTECT: ${{ inputs.protect }}
+        INPUT_PREFIX: ${{ inputs.prefix }}
+        INPUT_DELETE_GIT_TAG: ${{ inputs.delete_git_tag }}
+        INPUT_DRY_RUN: ${{ inputs.dry_run }}
+      run: bash "${{ github.action_path }}/scripts/action/run.sh"

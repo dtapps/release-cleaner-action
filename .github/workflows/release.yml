@@ -160,10 +160,69 @@ jobs:
             docker buildx imagetools inspect "$IMAGE_NAME:latest"
           fi
 
+  # GoReleaser 一次交叉编译全部平台（linux 13 架构 + darwin / windows），产出归档与 SHA256SUMS；
+  # 产物经 artifact 交给 release job 上传，不再单独维护打包脚本。
+  package:
+    name: 打包全平台归档
+    runs-on: ubuntu-26.04
+    needs: version-gate
+    # 统一使用预构建的 CI 基础镜像（含 Go 工具链与 goreleaser）
+    container:
+      image: ghcr.io/dtapps/golang:latest
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs['version-gate'].outputs.tag }}
+          # tag 历史必须完整，goreleaser 要按 tag 计算版本
+          fetch-depth: 0
+      # 容器镜像已预装 Go 工具链（GOPATH=/go，工具在 /go/bin 且已在 PATH），
+      # 这里把路径常量写入 $GITHUB_ENV，供后续缓存步骤引用。
+      - name: 设置 Go 工具链目录
+        shell: bash
+        run: |
+          echo "GO_PATH_DIR=/go" >> "$GITHUB_ENV"
+          echo "GO_BIN_DIR=/go/bin" >> "$GITHUB_ENV"
+      - name: 缓存 Go module
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.GO_PATH_DIR }}/pkg/mod
+          key: ${{ runner.os }}-go-mod-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-mod-
+      - name: 缓存 Go build 缓存
+        uses: actions/cache@v6
+        with:
+          path: ${{ format('{0}/.cache/go-build', env.HOME) }}
+          key: ${{ runner.os }}-go-build-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-build-
+      - name: 安装依赖
+        run: make deps-go
+      # VERSION 由门禁输出（带 v 的 tag），Makefile 据此派生 GORELEASER_CURRENT_TAG / RAW_VERSION。
+      - name: 打包全平台归档
+        shell: bash
+        env:
+          VERSION: ${{ needs['version-gate'].outputs.tag }}
+        run: VERSION="${VERSION}" make goreleaser-release
+      - name: 上传归档产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-archives
+          # 只挑可发布的产物与校验文件：dist/ 里还有构建目录与元数据，整目录上传会混进 Release 附件。
+          path: |
+            dist/release-cleaner-action-*.tar.gz
+            dist/release-cleaner-action-*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: 发布 Release
     runs-on: ubuntu-26.04
-    needs: [version-gate, manifest]
+    needs: [version-gate, manifest, package]
     env:
       TAG: ${{ needs['version-gate'].outputs.tag }}
       VERSION_TYPE: ${{ needs['version-gate'].outputs.version_type }}
@@ -177,6 +236,11 @@ jobs:
         with:
           ref: ${{ needs['version-gate'].outputs.tag }}
           fetch-depth: 0
+      - name: 下载归档产物
+        uses: actions/download-artifact@v8
+        with:
+          name: release-archives
+          path: dist
       - name: 检查 Release 是否已存在
         id: check
         run: |
@@ -219,10 +283,15 @@ jobs:
           if [ -n "$ASSET_FILE" ]; then
             release_args+=("$ASSET_FILE")
           fi
+          # 全平台归档与 SHA256SUMS 一并作为 Release 附件。
+          release_args+=(dist/*)
           gh release create "$TAG" "${release_args[@]}"
       - name: 补充上传 Release 附件
         if: steps.check.outputs.exists == 'true' && env.ASSET_FILE != ''
         run: gh release upload "$TAG" "$ASSET_FILE" --clobber
+      - name: 补充上传归档产物
+        if: steps.check.outputs.exists == 'true'
+        run: gh release upload "$TAG" dist/* --clobber
 
   # Release 发布后，用本仓库自己的 Action 把更新内容发布到 Discussions。
   # 正文来自 release-changelog 的 discussions 模式，本 Action 只负责按标题幂等创建或更新。

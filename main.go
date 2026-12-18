@@ -12,6 +12,9 @@ import (
 	"github.com/google/go-github/v93/github"
 )
 
+// version 版本号，打包时通过 ldflags 注入（RawVersion）。
+var version = "dev"
+
 // main 启动清理任务，并在失败时输出错误并退出。
 func main() {
 	printTimeInfo(os.Stdout)

@@ -13,7 +13,7 @@
 - 删除重试：同名 Release 刚删除成功时，删除对应 Git Tag 若失败会自动重试（最多 2 次，间隔 3 秒），规避 API 瞬时错误
 - 预演模式：先列出要删除的版本，确认无误后再执行
 - 失败即失败：API 请求、参数校验或删除失败都会以非零退出码结束工作流
-- 超小镜像：基于 Go 静态编译
+- 免构建：Composite Action 运行时按平台（linux / darwin / windows）自动下载对应 Release 归档里的静态二进制
 
 ## 快速开始
 
@@ -83,6 +83,7 @@ jobs:
 
 | 参数             | 类型    | 默认值     | 说明                                                                                                                                                                                        |
 |------------------|---------|------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cli_version`    | string  | `latest`   | 要执行的 CLI 版本，填 Release tag（如 `v1.2.3`）；`latest` 表示最新正式版                                                                                                                   |
 | `mode`           | string  | `by_count` | 清理模式：`by_count` / `by_days` / `regex`                                                                                                                                                  |
 | `config_file`    | string  | 自动读取   | YAML 配置文件路径（仅 `.yml` / `.yaml`）；未传入时自动读取默认配置文件，不存在则忽略，详见下方「配置文件」                                                                                  |
 | `keep`           | number  | `5`        | `by_count` 模式下保留最近多少个版本，必须是非负整数                                                                                                                                         |
@@ -326,20 +327,19 @@ func cleanup(ctx context.Context, token string) error {
 
 ### 本地测试
 
-Docker 镜像方式：
+本地直接编译运行：
 
 ```bash
-docker build -t release-cleaner:test .
-docker run --rm \
-  -e INPUT_TOKEN=your_token \
-  -e GITHUB_REPOSITORY=your_org/your_repo \
-  -e INPUT_MODE=by_count \
-  -e INPUT_KEEP=5 \
-  -e INPUT_DRY_RUN=true \
-  release-cleaner:test
+go build -o release-cleaner .
+INPUT_TOKEN=your_token \
+GITHUB_REPOSITORY=your_org/your_repo \
+INPUT_MODE=by_count \
+INPUT_KEEP=5 \
+INPUT_DRY_RUN=true \
+./release-cleaner
 ```
 
-> GitHub Actions 的 Docker Action 会把 `with:` 中的参数注入为 `INPUT_<参数名大写>` 环境变量，本地直跑时按此规则设置即可。
+> Composite Action 会在运行步骤里把 `with:` 参数注入为 `INPUT_<参数名大写>` 环境变量（与 Docker Action 的规则一致），本地直跑时按此规则设置即可。
 
 ## 许可证
 

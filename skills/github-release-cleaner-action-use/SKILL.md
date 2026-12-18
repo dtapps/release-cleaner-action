@@ -58,18 +58,19 @@ permissions:
 
 ## 参数
 
-| 参数             | 默认值                | 说明                                                               |
-|------------------|-----------------------|--------------------------------------------------------------------|
-| `token`          | `${{ github.token }}` | 具有 `contents: write` 权限的 GitHub Token                         |
-| `mode`           | `by_count`            | 清理模式：`by_count` / `by_days` / `regex`                         |
-| `config_file`    | 自动读取              | YAML 配置文件路径（仅 `.yml` / `.yaml`），未传入时读取默认配置文件 |
-| `keep`           | `5`                   | `by_count` 下保留最近多少个未受保护版本，非负整数                  |
-| `days`           | `30`                  | `by_days` 下保留多少天内的版本，非负整数                           |
-| `regex`          | 空                    | `regex` 模式下必填，匹配要删除的版本名                             |
-| `protect`        | 见下方                | 保护名单正则，匹配的版本不会删除                                   |
-| `prefix`         | 空                    | 版本名称前缀，非空时只处理该前缀的 Release / Tag                   |
-| `delete_git_tag` | `false`               | 是否同时独立清理 Git Tag                                           |
-| `dry_run`        | `true`                | 是否只输出计划、不执行删除                                         |
+| 参数             | 默认值                | 说明                                                                 |
+|------------------|-----------------------|----------------------------------------------------------------------|
+| `token`          | `${{ github.token }}` | 具有 `contents: write` 权限的 GitHub Token                           |
+| `cli_version`    | `latest`              | 要执行的 CLI 版本（Release tag，如 `v1.2.3`），`latest` 为最新正式版 |
+| `mode`           | `by_count`            | 清理模式：`by_count` / `by_days` / `regex`                           |
+| `config_file`    | 自动读取              | YAML 配置文件路径（仅 `.yml` / `.yaml`），未传入时读取默认配置文件   |
+| `keep`           | `5`                   | `by_count` 下保留最近多少个未受保护版本，非负整数                    |
+| `days`           | `30`                  | `by_days` 下保留多少天内的版本，非负整数                             |
+| `regex`          | 空                    | `regex` 模式下必填，匹配要删除的版本名                               |
+| `protect`        | 见下方                | 保护名单正则，匹配的版本不会删除                                     |
+| `prefix`         | 空                    | 版本名称前缀，非空时只处理该前缀的 Release / Tag                     |
+| `delete_git_tag` | `false`               | 是否同时独立清理 Git Tag                                             |
+| `dry_run`        | `true`                | 是否只输出计划、不执行删除                                           |
 
 默认保护正则：
 

@@ -1,0 +1,191 @@
+# GoReleaser 打包规范（全部架构 CLI）（goreleaser-packaging-spec-all-arch-cli）1.2.5
+# release-cleaner-action 的构建与打包入口，按上述模板落地。
+#
+# 本次发布平台集合 P：linux 全部 13 个架构 + darwin{amd64,arm64} + windows{386,amd64,arm64}，
+# 只产出归档（CLI 分发的是归档里可直接执行的二进制）。
+#
+# 用法：
+#   make goreleaser-snapshot   # 快照构建（无需 tag）
+#   make goreleaser-release    # 发布构建（可传 VERSION=<tag>）
+#
+# 产物（dist/）：
+#   release-cleaner-action-<RawVersion>-linux-<arch>.tar.gz
+#   release-cleaner-action-<RawVersion>-darwin-{amd64,arm64}.zip
+#   release-cleaner-action-<RawVersion>-windows-{386,amd64,arm64}.zip
+#   SHA256SUMS
+#
+# 版本口径（spec §3.2）：归档文件名只取 RAW_VERSION，连字符原样保留，这里不做任何替换；
+# .Env 取的是 GORELEASER_ENV 注入后的环境变量名（无 GORELEASER_ 前缀）。
+
+version: 2
+
+project_name: release-cleaner-action
+
+# 快照版本固定成干净的 semver，避免异常 tag 带斜杠污染产物名。
+snapshot:
+  version_template: '0.0.0-SNAPSHOT-{{ .ShortCommit }}'
+
+# 校验文件统一命名为 SHA256SUMS，只覆盖可被 GoReleaser 看到的产物（各 OS 归档）。
+checksum:
+  name_template: SHA256SUMS
+  ids:
+    - release-cleaner-action-archive-linux
+    - release-cleaner-action-archive-darwin
+    - release-cleaner-action-archive-windows
+
+builds:
+  # Linux：Go 1.27 支持的全部 13 个 GOARCH（spec §2.1）。
+  - id: release-cleaner-action-linux
+    # main.go 在仓库根目录，版本变量定义在 main 包（见 main.go）。
+    main: .
+    binary: release-cleaner-action
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - '386'
+      - amd64
+      - arm
+      - arm64
+      - loong64
+      - mips
+      - mipsle
+      - mips64
+      - mips64le
+      - ppc64
+      - ppc64le
+      - riscv64
+      - s390x
+    # ABI 变体各取一个值：多取值会让同一 GOARCH 产出同名文件，除非改文件名模板。
+    goarm:
+      - '7'
+    gomips:
+      - hardfloat
+    goamd64:
+      - v1
+    flags:
+      - -trimpath
+      # 容器内 git 可能因 dubious ownership 不可用，不依赖 VCS 盖章。
+      - -buildvcs=false
+    ldflags:
+      - -s -w
+      - -X 'main.version={{ if .IsSnapshot }}v{{ .Version }}{{ else }}{{ trimprefix .Tag "refs/tags/" }}{{ end }}'
+
+  # darwin：只支持 amd64 / arm64。
+  - id: release-cleaner-action-darwin
+    main: .
+    binary: release-cleaner-action
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w
+      - -X 'main.version={{ if .IsSnapshot }}v{{ .Version }}{{ else }}{{ trimprefix .Tag "refs/tags/" }}{{ end }}'
+
+  # windows：Go 1.27 支持 386 / amd64 / arm64（无 32 位 arm）。
+  - id: release-cleaner-action-windows
+    main: .
+    binary: release-cleaner-action
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - windows
+    goarch:
+      - '386'
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w
+      - -X 'main.version={{ if .IsSnapshot }}v{{ .Version }}{{ else }}{{ trimprefix .Tag "refs/tags/" }}{{ end }}'
+
+# 归档命名（spec §4）：RawVersion 保留连字符，这里不做任何替换。
+archives:
+  - id: release-cleaner-action-archive-linux
+    ids:
+      - release-cleaner-action-linux
+    formats:
+      - tar.gz
+    name_template: 'release-cleaner-action-{{ .Env.RAW_VERSION }}-linux-{{ .Arch }}'
+
+  # darwin 默认是 tar.gz，规范要求 zip，故显式指定 formats。
+  - id: release-cleaner-action-archive-darwin
+    ids:
+      - release-cleaner-action-darwin
+    formats:
+      - zip
+    name_template: 'release-cleaner-action-{{ .Env.RAW_VERSION }}-{{ .Os }}-{{ .Arch }}'
+
+  - id: release-cleaner-action-archive-windows
+    ids:
+      - release-cleaner-action-windows
+    formats:
+      - zip
+    name_template: 'release-cleaner-action-{{ .Env.RAW_VERSION }}-{{ .Os }}-{{ .Arch }}'
+
+# UPX 默认开启（linux / windows），关闭用 make goreleaser-release GORELEASER_UPX_LINUX_ENABLED=false /
+# GORELEASER_UPX_WINDOWS_ENABLED=false。开关与等级由 Makefile 的 GORELEASER_ENV 注入
+# （UPX_LINUX_ENABLED / UPX_LEVEL / UPX_WINDOWS_ENABLED / UPX_WINDOWS_LEVEL /
+# UPX_DARWIN_ENABLED / UPX_DARWIN_LEVEL），每个平台按档位拆成固定条目，
+# default 档省略 compress（UPX 官方默认）；PATH 里没有 upx 时 GoReleaser 自动跳过，不算失败。
+# darwin 出于稳定与安全考虑默认关闭。
+upx:
+  - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "default") }}'
+    goos: [linux]
+    goarch: ['386', amd64, arm, arm64]
+  - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "1") }}'
+    goos: [linux]
+    goarch: ['386', amd64, arm, arm64]
+    compress: '1'
+  - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "9") }}'
+    goos: [linux]
+    goarch: ['386', amd64, arm, arm64]
+    compress: '9'
+  - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "best") }}'
+    goos: [linux]
+    goarch: ['386', amd64, arm, arm64]
+    compress: best
+  - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "default") }}'
+    goos: [windows]
+    goarch: ['386', amd64, arm64]
+  - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "1") }}'
+    goos: [windows]
+    goarch: ['386', amd64, arm64]
+    compress: '1'
+  - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "9") }}'
+    goos: [windows]
+    goarch: ['386', amd64, arm64]
+    compress: '9'
+  - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "best") }}'
+    goos: [windows]
+    goarch: ['386', amd64, arm64]
+    compress: best
+  - enabled: '{{ and (eq .Env.UPX_DARWIN_ENABLED "true") (eq .Env.UPX_DARWIN_LEVEL "default") }}'
+    goos: [darwin]
+    goarch: [amd64, arm64]
+  - enabled: '{{ and (eq .Env.UPX_DARWIN_ENABLED "true") (eq .Env.UPX_DARWIN_LEVEL "1") }}'
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    compress: '1'
+  - enabled: '{{ and (eq .Env.UPX_DARWIN_ENABLED "true") (eq .Env.UPX_DARWIN_LEVEL "9") }}'
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    compress: '9'
+  - enabled: '{{ and (eq .Env.UPX_DARWIN_ENABLED "true") (eq .Env.UPX_DARWIN_LEVEL "best") }}'
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    compress: best
+
+# Release 由发布流水线创建，这里只产出 dist/ 下的构建产物。
+release:
+  disable: true

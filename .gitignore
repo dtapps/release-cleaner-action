@@ -17,6 +17,9 @@ AGENTS.md
 /release-cleaner
 /release-cleaner-action
 
+# GoReleaser 产物
+/dist
+
 # 测试
 # *_test.go
 

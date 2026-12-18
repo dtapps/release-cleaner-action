@@ -13,7 +13,7 @@ Automatically clean up old Releases in a GitHub repository. Three cleanup modes 
 - Deletion retry: if deleting a Git Tag fails right after its same-named Release was deleted successfully, the Tag deletion is retried up to 2 times with 3-second intervals to work around transient API errors
 - Dry-run mode: list the versions that would be deleted before actually deleting anything
 - Fail on error: API request failures, invalid parameters, or deletion failures all terminate the workflow with a non-zero exit code
-- Ultra-small image: built from a statically compiled Go binary
+- No build required: the composite Action downloads the static binary for the runner platform (linux / darwin / windows) from the matching Release archive
 
 ## Quick Start
 
@@ -84,6 +84,7 @@ jobs:
 
 | Parameter        | Type    | Default       | Description                                                                                                                                                                                                                                                                      |
 |------------------|---------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cli_version`    | string  | `latest`      | CLI version to run, a Release tag such as `v1.2.3`; `latest` means the latest stable release                                                                                                                                                                                     |
 | `mode`           | string  | `by_count`    | Cleanup mode: `by_count` / `by_days` / `regex`                                                                                                                                                                                                                                   |
 | `config_file`    | string  | Auto-detected | YAML config file path (`.yml` / `.yaml` only); when omitted, the default config file is read and a missing file is ignored (see "Config File")                                                                                                                                   |
 | `keep`           | number  | `5`           | In `by_count` mode, how many recent versions to keep; must be a non-negative integer                                                                                                                                                                                             |
@@ -327,20 +328,19 @@ The `Result` returned by `Run` contains the versions planned for deletion and ex
 
 ### Test Locally
 
-Using a Docker image:
+Build and run locally:
 
 ```bash
-docker build -t release-cleaner:test .
-docker run --rm \
-  -e INPUT_TOKEN=your_token \
-  -e GITHUB_REPOSITORY=your_org/your_repo \
-  -e INPUT_MODE=by_count \
-  -e INPUT_KEEP=5 \
-  -e INPUT_DRY_RUN=true \
-  release-cleaner:test
+go build -o release-cleaner .
+INPUT_TOKEN=your_token \
+GITHUB_REPOSITORY=your_org/your_repo \
+INPUT_MODE=by_count \
+INPUT_KEEP=5 \
+INPUT_DRY_RUN=true \
+./release-cleaner
 ```
 
-> A GitHub Actions Docker Action injects `with:` parameters as `INPUT_<PARAMETER_NAME_IN_UPPERCASE>` environment variables. Set them according to this rule when running locally.
+> The composite Action injects `with:` parameters as `INPUT_<PARAMETER_NAME_IN_UPPERCASE>` environment variables in its run steps (same rule as a Docker Action). Set them accordingly when running locally.
 
 ## License
 

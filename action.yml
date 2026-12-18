@@ -6,6 +6,14 @@ branding:
   color: 'red'
 
 inputs:
+  action_repository:
+    description: 'Action 仓库，默认当前 Action 所在仓库'
+    required: false
+    default: ${{ github.action_repository }}
+  action_ref:
+    description: 'Action 当前版本，默认调用方 pin 的 ref（tag / 分支 / commit SHA）'
+    required: false
+    default: ${{ github.action_ref }}
   token:
     description: 'GitHub Token，需要 contents: write 权限（用于删除 Release 和 Git Tag）'
     required: false
@@ -54,13 +62,24 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    # 获取当前正在执行的 Action 对应版本的仓库脚本
+    - name: 获取 Action 脚本
+      uses: actions/checkout@v4
+      env:
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+      with:
+        repository: ${{ env.ACTION_REPOSITORY }}
+        ref: ${{ env.ACTION_REF }}
+        path: .github/actions/release-cleaner-action
+        persist-credentials: false
     # 下载当前平台对应的 Release 附件（归档里的静态二进制），不解压到仓库目录。
     - name: 下载 CLI
       shell: bash
       env:
         CLI_VERSION: ${{ inputs.cli_version }}
         GH_TOKEN: ${{ inputs.token }}
-      run: bash "${{ github.action_path }}/scripts/action/download.sh"
+      run: bash "$GITHUB_WORKSPACE/.github/actions/release-cleaner-action/scripts/action/download.sh"
     # Composite Action 不会自动注入 INPUT_*，这里按 Docker Action 的规则显式映射，
     # 保证配置文件与 with 参数的优先级逻辑完全一致。
     - name: 清理旧版本
@@ -76,4 +95,4 @@ runs:
         INPUT_PREFIX: ${{ inputs.prefix }}
         INPUT_DELETE_GIT_TAG: ${{ inputs.delete_git_tag }}
         INPUT_DRY_RUN: ${{ inputs.dry_run }}
-      run: bash "${{ github.action_path }}/scripts/action/run.sh"
+      run: bash "$GITHUB_WORKSPACE/.github/actions/release-cleaner-action/scripts/action/run.sh"

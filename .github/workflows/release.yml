@@ -49,7 +49,7 @@ jobs:
           fetch-depth: 0
       - name: 解析版本号
         id: version
-        uses: dtapps/release-version-action@v1.2.0
+        uses: dtapps/release-version-action@main
         with:
           mode: parse
           version: ${{ env.TAG_INPUT }}
@@ -59,7 +59,7 @@ jobs:
       - name: 校验版本号与 Tag
         id: validate
         if: github.event_name == 'workflow_dispatch'
-        uses: dtapps/release-version-action@v1.2.0
+        uses: dtapps/release-version-action@main
         with:
           mode: validate
           version: ${{ steps.version.outputs.tag }}
@@ -262,7 +262,7 @@ jobs:
           echo "ASSET_FILE=$asset" >> "$GITHUB_ENV"
       - name: 生成 Release 正文
         id: changelog
-        uses: dtapps/release-changelog-action@v1.2.0
+        uses: dtapps/release-changelog-action@main
         with:
           mode: changelog
           version: ${{ needs['version-gate'].outputs.tag }}
@@ -313,7 +313,7 @@ jobs:
           fetch-depth: 0
       - name: 生成发版公告正文
         id: changelog
-        uses: dtapps/release-changelog-action@v1.2.0
+        uses: dtapps/release-changelog-action@main
         with:
           mode: discussions
           version: ${{ env.VERSION }}
@@ -321,7 +321,7 @@ jobs:
           fetch_tags: true
           fetch_history: true
       - name: 发布发版公告
-        uses: dtapps/release-announce-action@v1.2.0
+        uses: dtapps/release-announce-action@main
         with:
           mode: discussions
           version: ${{ steps.changelog.outputs.version }}

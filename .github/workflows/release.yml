@@ -397,7 +397,7 @@ jobs:
     runs-on: ubuntu-26.04
     # 镜像内置 skillhub / clawhub / secure-skills 三个 CLI，无需再安装。
     container:
-      image: ghcr.io/dtapps/node/skill:26.15.0
+      image: ghcr.io/dtapps/node/skill:26.15.1
       env:
         GIT_SHIM_SAFE_DIRECTORY: 'true'
     needs: [version-gate, release, publish-config]
@@ -471,7 +471,7 @@ jobs:
     runs-on: ubuntu-26.04
     # 镜像内置 skillhub / clawhub / secure-skills 三个 CLI，无需再安装。
     container:
-      image: ghcr.io/dtapps/node/skill:26.15.0
+      image: ghcr.io/dtapps/node/skill:26.15.1
       env:
         GIT_SHIM_SAFE_DIRECTORY: 'true'
     needs: [version-gate, release, publish-config]
@@ -558,7 +558,7 @@ jobs:
     runs-on: ubuntu-26.04
     # 镜像内置 skillhub / clawhub / secure-skills 三个 CLI，无需再安装。
     container:
-      image: ghcr.io/dtapps/node/skill:26.15.0
+      image: ghcr.io/dtapps/node/skill:26.15.1
       env:
         GIT_SHIM_SAFE_DIRECTORY: 'true'
     needs: [version-gate, release, publish-config]

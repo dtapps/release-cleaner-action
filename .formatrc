@@ -52,6 +52,7 @@ MARKDOWN_GLOB="*.md"
 MARKDOWN_EXCLUDES=(
   './.git/*'
   './.codebuddy/*'
+  './.mimosa/*'
   './.vscode/*'
 )
 

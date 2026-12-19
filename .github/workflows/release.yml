@@ -406,12 +406,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs['version-gate'].outputs.tag }}
-      # 容器作业的 HOME 是 /github/home，而镜像构建时（HOME=/root）skillhub 装在
-      # /root/.skillhub + /root/.local/bin/skillhub，需要把目录链接到容器 HOME 才能找到 CLI。
-      - name: 链接 SkillHub CLI
-        run: |
-          [ -d /root/.skillhub ] || { echo "镜像内未找到 /root/.skillhub" >&2; exit 1; }
-          ln -sfn /root/.skillhub "$HOME/.skillhub"
       - name: 登录 SkillHub
         env:
           SKILLHUB_TOKEN: ${{ secrets.SKILLHUB_TOKEN }}

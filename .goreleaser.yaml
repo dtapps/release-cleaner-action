@@ -1,4 +1,4 @@
-# GoReleaser 打包规范（全部架构 CLI）（goreleaser-packaging-spec-all-arch-cli）1.2.5
+# GoReleaser 打包规范（全部架构 CLI）（goreleaser-packaging-spec-all-arch-cli）1.2.9
 # release-cleaner-action 的构建与打包入口，按上述模板落地。
 #
 # 本次发布平台集合 P：linux 全部 13 个架构 + darwin{amd64,arm64} + windows{386,amd64,arm64}，
@@ -133,8 +133,9 @@ archives:
       - zip
     name_template: 'release-cleaner-action-{{ .Env.RAW_VERSION }}-{{ .Os }}-{{ .Arch }}'
 
-# UPX 默认开启（linux / windows），关闭用 make goreleaser-release GORELEASER_UPX_LINUX_ENABLED=false /
-# GORELEASER_UPX_WINDOWS_ENABLED=false。开关与等级由 Makefile 的 GORELEASER_ENV 注入
+# UPX 默认关闭（linux / windows），开启用 make goreleaser-release GORELEASER_UPX_LINUX_ENABLED=true / GORELEASER_UPX_WINDOWS_ENABLED=true。
+# 平台独立开关：GORELEASER_UPX_LINUX_ENABLED / GORELEASER_UPX_WINDOWS_ENABLED / GORELEASER_UPX_DARWIN_ENABLED，
+# 三个平台均默认关闭。开关与等级由 Makefile 的 GORELEASER_ENV 注入
 # （UPX_LINUX_ENABLED / UPX_LEVEL / UPX_WINDOWS_ENABLED / UPX_WINDOWS_LEVEL /
 # UPX_DARWIN_ENABLED / UPX_DARWIN_LEVEL），每个平台按档位拆成固定条目，
 # default 档省略 compress（UPX 官方默认）；PATH 里没有 upx 时 GoReleaser 自动跳过，不算失败。

@@ -2,11 +2,11 @@
 
 [![GitHub 访问](https://visitor-badge.laobi.icu/badge?page_id=github/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![GitHub 最新版本](https://img.shields.io/github/v/release/dtapps/release-cleaner-action?style=flat)](https://github.com/dtapps/release-cleaner-action/releases) [![GitHub 距离上次发布](https://img.shields.io/github/release-date/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![GHCR 拉取次数](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fdtapps%2Frelease-cleaner-action%2Frelease-cleaner-action&query=downloadCount&label=ghcr%20pulls&logo=docker&logoColor=white&color=2496ed)](https://github.com/dtapps/release-cleaner-action/pkgs/container/release-cleaner-action) [![GitHub Release 下载数](https://img.shields.io/github/downloads/dtapps/release-cleaner-action/total?logo=github&color=blue)](https://github.com/dtapps/release-cleaner-action/releases) [![GitHub 仓库年龄](https://img.shields.io/github/created-at/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![Go 版本](https://img.shields.io/github/go-mod/go-version/dtapps/release-cleaner-action?style=flat)](https://go.dev/) [![许可证](https://img.shields.io/github/license/dtapps/release-cleaner-action?style=flat)](LICENSE)
 
-自动清理 GitHub 仓库中的旧版本 Release，支持按数量、天数、正则匹配三种模式；开启 `delete_git_tag` 后，还会按相同规则独立清理 Git Tag。
+自动清理 GitHub 仓库中的旧版本 Release，支持按数量、天数、数量与天数、正则匹配四种模式；开启 `delete_git_tag` 后，还会按相同规则独立清理 Git Tag。
 
 ## 功能特性
 
-- 三种清理模式：按保留数量、按保留天数、按正则匹配
+- 四种清理模式：按保留数量、按保留天数、按数量与天数、按正则匹配
 - 保护名单：通过正则表达式保护重要版本不被误删
 - 可选独立清理 Git Tag：开启后按相同规则单独筛选，支持只有 Tag 没有 Release 的版本
 - 失败一致性：先删 Release 再删 Tag；同名 Release 删除失败时跳过对应 Git Tag，避免留下 Release 还在、Tag 已删的不一致状态
@@ -81,18 +81,18 @@ jobs:
 
 > 与 CNB 版参数一一对应，仅将 `settings:` 改为 `with:`。
 
-| 参数             | 类型    | 默认值     | 说明                                                                                                                                                                                        |
-|------------------|---------|------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cli_version`    | string  | `latest`   | 要执行的 CLI 版本，填 Release tag（如 `v1.2.3`）；`latest` 表示最新正式版                                                                                                                   |
-| `mode`           | string  | `by_count` | 清理模式：`by_count` / `by_days` / `regex`                                                                                                                                                  |
-| `config_file`    | string  | 自动读取   | YAML 配置文件路径（仅 `.yml` / `.yaml`）；未传入时自动读取默认配置文件，不存在则忽略，详见下方「配置文件」                                                                                  |
-| `keep`           | number  | `5`        | `by_count` 模式下保留最近多少个版本，必须是非负整数                                                                                                                                         |
-| `days`           | number  | `30`       | `by_days` 模式下保留多少天内的版本，必须是非负整数                                                                                                                                          |
-| `regex`          | string  | `""`       | `regex` 模式下匹配要删除的版本名正则，模式为 `regex` 时必填                                                                                                                                 |
-| `protect`        | string  | 见下方     | 保护名单正则，匹配的版本不会被删除                                                                                                                                                          |
-| `prefix`         | string  | `""`       | 版本名称前缀；非空时只处理该前缀的 Release 与 Git Tag（如 `lib-`），且 `protect` / `regex` 匹配去掉前缀后的名称部分；为空时 `by_count` / `by_days` 自动跳过「前缀-v版本号」形式的子项目版本 |
-| `delete_git_tag` | boolean | `false`    | 是否按相同规则独立清理 Git Tag（不可恢复）                                                                                                                                                  |
-| `dry_run`        | boolean | `true`     | 预演模式，只列出不执行删除                                                                                                                                                                  |
+| 参数             | 类型    | 默认值     | 说明                                                                                                                                                                                                          |
+|------------------|---------|------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cli_version`    | string  | `latest`   | 要执行的 CLI 版本，填 Release tag（如 `v1.2.3`）；`latest` 表示最新正式版                                                                                                                                     |
+| `mode`           | string  | `by_count` | 清理模式：`by_count` / `by_days` / `by_count_days` / `regex`                                                                                                                                                  |
+| `config_file`    | string  | 自动读取   | YAML 配置文件路径（仅 `.yml` / `.yaml`）；未传入时自动读取默认配置文件，不存在则忽略，详见下方「配置文件」                                                                                                    |
+| `keep`           | number  | `5`        | `by_count` / `by_count_days` 模式下保留最近多少个版本，必须是非负整数                                                                                                                                         |
+| `days`           | number  | `30`       | `by_days` / `by_count_days` 模式下保留多少天内的版本，必须是非负整数                                                                                                                                          |
+| `regex`          | string  | `""`       | `regex` 模式下匹配要删除的版本名正则，模式为 `regex` 时必填                                                                                                                                                   |
+| `protect`        | string  | 见下方     | 保护名单正则，匹配的版本不会被删除                                                                                                                                                                            |
+| `prefix`         | string  | `""`       | 版本名称前缀；非空时只处理该前缀的 Release 与 Git Tag（如 `lib-`），且 `protect` / `regex` 匹配去掉前缀后的名称部分；为空时 `by_count` / `by_days` / `by_count_days` 自动跳过「前缀-v版本号」形式的子项目版本 |
+| `delete_git_tag` | boolean | `false`    | 是否按相同规则独立清理 Git Tag（不可恢复）                                                                                                                                                                    |
+| `dry_run`        | boolean | `true`     | 预演模式，只列出不执行删除                                                                                                                                                                                    |
 
 GitHub 平台额外提供一个 `token` 参数，默认值为 `${{ github.token }}`，一般无需显式传入；如需使用 PAT 或其他 Token，可通过 `with.token` 覆盖。
 
@@ -120,6 +120,9 @@ modes:
     keep: 3
   by_days:
     days: 90
+  by_count_days:
+    keep: 5
+    days: 30
   regex:
     regex: '^test-'
 ```
@@ -158,6 +161,19 @@ with:
   days: 90
 ```
 
+### by_count_days（数量与天数同时满足才删）
+
+同时设置 `keep` 和 `days`：只有**既超出最近 N 个名额、又早于 D 天**的未受保护版本才会被删除。换句话说，版本只要满足「仍在最近 N 个内」或「仍在 D 天内」其中一个条件就会被保留，因此比单独使用 `by_count` 或 `by_days` 删得更少。受保护版本不占用保留名额。
+
+```yaml
+with:
+  mode: by_count_days
+  keep: 5
+  days: 30
+```
+
+例如 `keep: 3`、`days: 15` 时：3 天内但排在第 4 位的版本会保留，排在第 4 位且已 25 天的版本才会删除。时间筛选与 `TZ` 时区的关系和 `by_days` 一致；开启 `delete_git_tag` 时，Git Tag 独立按同样的两个条件判断。
+
 ### regex（正则匹配）
 
 删除所有匹配正则的版本。适合批量清理特定命名的测试版本。
@@ -175,9 +191,9 @@ with:
 
 - 只有名称以 `lib-` 开头的 Release 和 Git Tag 参与清理，其余版本即使缺少时间也不会导致任务报错。
 - `protect` 和 `regex` 匹配的是去掉前缀后的名称部分：`protect: '^(v\d+\.\d+\.\d+|latest|stable)$'` 保护的是 `lib-v1.0.0`、`lib-latest` 等。
-- `by_count` 的保留数量、`by_days` 的保留天数都只统计前缀内的版本。
+- `by_count` 的保留数量、`by_days` 的保留天数、`by_count_days` 的数量与天数都只统计前缀内的版本。
 
-`prefix` 为空时也有兜底保护：`by_count` / `by_days` 会自动跳过名称符合「前缀-v版本号」形式的子项目版本（如 `lib-v1.0.0`、`cli-v2.0.0-beta.1`，裸版本 `v1.0.0` / `latest` / `stable` 不受影响），日志会标注跳过数量，避免批量清理误删子项目；`regex` 模式按显式正则匹配、不跳过（写 `^lib-` 就能删 `lib-` 开头的版本）。
+`prefix` 为空时也有兜底保护：`by_count` / `by_days` / `by_count_days` 会自动跳过名称符合「前缀-v版本号」形式的子项目版本（如 `lib-v1.0.0`、`cli-v2.0.0-beta.1`，裸版本 `v1.0.0` / `latest` / `stable` 不受影响），日志会标注跳过数量，避免批量清理误删子项目；`regex` 模式按显式正则匹配、不跳过（写 `^lib-` 就能删 `lib-` 开头的版本）。
 
 ```yaml
 with:
@@ -192,7 +208,7 @@ with:
 
 开启 `delete_git_tag: true` 后，Release 和 Git Tag 会分别获取、分别按相同的 `prefix` / `mode` / `keep` / `days` / `regex` / `protect` 规则筛选并删除，不会按列表下标或数量强行配对。因此，只有 Tag 没有 Release 的版本也会参与清理。
 
-`by_count` 和 `by_days` 模式下，同名 Tag 优先使用 Release 的创建时间；没有对应 Release 的 Tag 使用其指向提交的提交时间。若未受保护的 Tag 无法获取时间，任务会报错停止，避免误删。
+`by_count`、`by_days` 和 `by_count_days` 模式下，同名 Tag 优先使用 Release 的创建时间；没有对应 Release 的 Tag 使用其指向提交的提交时间。若未受保护的 Tag 无法获取时间，任务会报错停止，避免误删。
 
 ## 输出
 
@@ -306,7 +322,7 @@ func cleanup(ctx context.Context, token string) error {
 		Client:    client,
 		Owner:     "dtapps",
 		Repo:      "release-cleaner-action",
-		Mode:      cleaner.ModeByCount, // 或 cleaner.ModeByDays / cleaner.ModeRegex
+		Mode:      cleaner.ModeByCount, // 或 cleaner.ModeByDays / cleaner.ModeByCountDays / cleaner.ModeRegex
 		Keep:      5,
 		Protect:   `^(v\d+\.\d+\.\d+|latest|stable)$`,
 		Prefix:    "lib-", // 可选，只清理该前缀的版本；为空时不做前缀过滤

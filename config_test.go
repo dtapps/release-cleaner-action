@@ -266,3 +266,34 @@ modes:
 		}
 	})
 }
+
+func TestReadSettingsResolvesByCountDaysModeSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "release-cleaner.yml")
+	content := `
+keep: 9
+days: 60
+modes:
+  by_count_days:
+    keep: 4
+    days: 20
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	clearActionInputs(t)
+	t.Setenv("INPUT_CONFIG_FILE", path)
+	t.Setenv("INPUT_TOKEN", "test-token")
+	t.Setenv("GITHUB_REPOSITORY", "acme/app")
+	t.Setenv("INPUT_MODE", "by_count_days")
+
+	s, err := readSettings()
+	if err != nil {
+		t.Fatalf("readSettings() error = %v", err)
+	}
+	if s.keep != 4 || s.sources["keep"] != "mode 配置" {
+		t.Fatalf("keep = %d (%s), want 4 (mode 配置)", s.keep, s.sources["keep"])
+	}
+	if s.days != 20 || s.sources["days"] != "mode 配置" {
+		t.Fatalf("days = %d (%s), want 20 (mode 配置)", s.days, s.sources["days"])
+	}
+}

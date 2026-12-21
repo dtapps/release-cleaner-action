@@ -18,9 +18,10 @@ import (
 
 // 清理模式，与 Action 的 mode 参数取值保持一致。
 const (
-	ModeByCount = "by_count"
-	ModeByDays  = "by_days"
-	ModeRegex   = "regex"
+	ModeByCount     = "by_count"
+	ModeByDays      = "by_days"
+	ModeByCountDays = "by_count_days"
+	ModeRegex       = "regex"
 )
 
 // 同名 Release 刚删除成功时，删除 Tag 若失败按此策略重试，规避 API 瞬时错误或最终一致性延迟。
@@ -74,9 +75,9 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		mode = ModeByCount
 	}
 	switch mode {
-	case ModeByCount, ModeByDays, ModeRegex:
+	case ModeByCount, ModeByDays, ModeByCountDays, ModeRegex:
 	default:
-		return result, fmt.Errorf("mode 必须是 %s / %s / %s，当前值: %q", ModeByCount, ModeByDays, ModeRegex, mode)
+		return result, fmt.Errorf("mode 必须是 %s / %s / %s / %s，当前值: %q", ModeByCount, ModeByDays, ModeByCountDays, ModeRegex, mode)
 	}
 	if mode == ModeRegex && opts.Regex == "" {
 		return result, fmt.Errorf("mode=regex 时必须提供 regex")

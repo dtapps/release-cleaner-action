@@ -2,11 +2,11 @@
 
 [![GitHub Visits](https://visitor-badge.laobi.icu/badge?page_id=github/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![GitHub Latest Release](https://img.shields.io/github/v/release/dtapps/release-cleaner-action?style=flat)](https://github.com/dtapps/release-cleaner-action/releases) [![GitHub Time Since Last Release](https://img.shields.io/github/release-date/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![GHCR Pulls](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fdtapps%2Frelease-cleaner-action%2Frelease-cleaner-action&query=downloadCount&label=ghcr%20pulls&logo=docker&logoColor=white&color=2496ed)](https://github.com/dtapps/release-cleaner-action/pkgs/container/release-cleaner-action) [![GitHub Release Downloads](https://img.shields.io/github/downloads/dtapps/release-cleaner-action/total?logo=github&color=blue)](https://github.com/dtapps/release-cleaner-action/releases) [![GitHub Repository Age](https://img.shields.io/github/created-at/dtapps/release-cleaner-action)](https://github.com/dtapps/release-cleaner-action) [![Go Version](https://img.shields.io/github/go-mod/go-version/dtapps/release-cleaner-action?style=flat)](https://go.dev/) [![License](https://img.shields.io/github/license/dtapps/release-cleaner-action?style=flat)](LICENSE)
 
-Automatically clean up old Releases in a GitHub repository. Three cleanup modes are supported: by count, by retention days, and by regex. When `delete_git_tag` is enabled, Git Tags are also cleaned up independently using the same rules.
+Automatically clean up old Releases in a GitHub repository. Four cleanup modes are supported: by count, by retention days, by count and days, and by regex. When `delete_git_tag` is enabled, Git Tags are also cleaned up independently using the same rules.
 
 ## Features
 
-- Three cleanup modes: keep the latest N, keep versions within N days, and regex matching
+- Four cleanup modes: keep the latest N, keep versions within N days, keep versions satisfying both limits, and regex matching
 - Protection list: keep important versions from being deleted by matching them with a regular expression
 - Optional independent Git Tag cleanup: when enabled, tags are filtered independently by the same rules, including tag-only versions with no matching Release
 - Failure consistency: Releases are deleted before Tags; if deleting a Release fails, its same-named Tag is skipped to avoid leaving a Tag deleted while the Release still exists
@@ -82,18 +82,18 @@ jobs:
 
 > These parameters correspond one-to-one with the CNB version; only `settings:` is replaced by `with:`.
 
-| Parameter        | Type    | Default       | Description                                                                                                                                                                                                                                                                      |
-|------------------|---------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cli_version`    | string  | `latest`      | CLI version to run, a Release tag such as `v1.2.3`; `latest` means the latest stable release                                                                                                                                                                                     |
-| `mode`           | string  | `by_count`    | Cleanup mode: `by_count` / `by_days` / `regex`                                                                                                                                                                                                                                   |
-| `config_file`    | string  | Auto-detected | YAML config file path (`.yml` / `.yaml` only); when omitted, the default config file is read and a missing file is ignored (see "Config File")                                                                                                                                   |
-| `keep`           | number  | `5`           | In `by_count` mode, how many recent versions to keep; must be a non-negative integer                                                                                                                                                                                             |
-| `days`           | number  | `30`          | In `by_days` mode, how many days of versions to keep; must be a non-negative integer                                                                                                                                                                                             |
-| `regex`          | string  | `""`          | In `regex` mode, the regex matching version names to delete; required when `mode` is `regex`                                                                                                                                                                                     |
-| `protect`        | string  | see below     | Protection regex; matching versions are never deleted                                                                                                                                                                                                                            |
-| `prefix`         | string  | `""`          | Version name prefix; when non-empty only Releases and Git Tags with this prefix are handled (e.g. `lib-`), and `protect` / `regex` match the name with the prefix stripped; when empty, `by_count` / `by_days` automatically skip sub-project versions of the form `prefix-vX.Y` |
-| `delete_git_tag` | boolean | `false`       | Whether to clean up Git Tags independently with the same rules (irreversible)                                                                                                                                                                                                    |
-| `dry_run`        | boolean | `true`        | Dry-run mode: list versions only, do not delete them                                                                                                                                                                                                                             |
+| Parameter        | Type    | Default       | Description                                                                                                                                                                                                                                                                                        |
+|------------------|---------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cli_version`    | string  | `latest`      | CLI version to run, a Release tag such as `v1.2.3`; `latest` means the latest stable release                                                                                                                                                                                                       |
+| `mode`           | string  | `by_count`    | Cleanup mode: `by_count` / `by_days` / `by_count_days` / `regex`                                                                                                                                                                                                                                   |
+| `config_file`    | string  | Auto-detected | YAML config file path (`.yml` / `.yaml` only); when omitted, the default config file is read and a missing file is ignored (see "Config File")                                                                                                                                                     |
+| `keep`           | number  | `5`           | In `by_count` / `by_count_days` mode, how many recent versions to keep; must be a non-negative integer                                                                                                                                                                                             |
+| `days`           | number  | `30`          | In `by_days` / `by_count_days` mode, how many days of versions to keep; must be a non-negative integer                                                                                                                                                                                             |
+| `regex`          | string  | `""`          | In `regex` mode, the regex matching version names to delete; required when `mode` is `regex`                                                                                                                                                                                                       |
+| `protect`        | string  | see below     | Protection regex; matching versions are never deleted                                                                                                                                                                                                                                              |
+| `prefix`         | string  | `""`          | Version name prefix; when non-empty only Releases and Git Tags with this prefix are handled (e.g. `lib-`), and `protect` / `regex` match the name with the prefix stripped; when empty, `by_count` / `by_days` / `by_count_days` automatically skip sub-project versions of the form `prefix-vX.Y` |
+| `delete_git_tag` | boolean | `false`       | Whether to clean up Git Tags independently with the same rules (irreversible)                                                                                                                                                                                                                      |
+| `dry_run`        | boolean | `true`        | Dry-run mode: list versions only, do not delete them                                                                                                                                                                                                                                               |
 
 On GitHub, an additional `token` parameter is available. It defaults to `${{ github.token }}` and normally does not need to be set; use `with.token` to override it with a PAT or another token.
 
@@ -121,6 +121,9 @@ modes:
     keep: 3
   by_days:
     days: 90
+  by_count_days:
+    keep: 5
+    days: 30
   regex:
     regex: '^test-'
 ```
@@ -159,6 +162,19 @@ with:
   days: 90
 ```
 
+### by_count_days (delete only when both limits are exceeded)
+
+Set both `keep` and `days`: an unprotected version is deleted only when it is **both beyond the most recent N and older than D days**. In other words, a version is kept if it satisfies either "within the latest N" or "within D days", so this mode deletes fewer versions than `by_count` or `by_days` alone. Protected versions never consume the keep quota.
+
+```yaml
+with:
+  mode: by_count_days
+  keep: 5
+  days: 30
+```
+
+With `keep: 3` and `days: 15`, a version that is only 3 days old but ranked 4th is kept, while a version ranked 4th and 25 days old is deleted. Time filtering uses the same `TZ` time-zone rules as `by_days`. With `delete_git_tag` enabled, Git Tags are checked independently with the same two conditions.
+
 ### regex (Regex Matching)
 
 Deletes all versions whose names match the regex. Suitable for bulk cleanup of specifically named test versions.
@@ -176,9 +192,9 @@ When a repository contains versions of several sub-projects (e.g. `lib-v1.0.0-be
 
 - Only Releases and Git Tags whose names start with `lib-` are cleaned up; other versions never cause errors, even if their times cannot be determined.
 - `protect` and `regex` match the name with the prefix stripped: `protect: '^(v\d+\.\d+\.\d+|latest|stable)$'` protects `lib-v1.0.0`, `lib-latest`, etc.
-- The keep count of `by_count` and the keep days of `by_days` only count versions within the prefix.
+- The keep count of `by_count`, the keep days of `by_days`, and both limits of `by_count_days` only count versions within the prefix.
 
-When `prefix` is empty there is a fallback protection: `by_count` / `by_days` automatically skip sub-project versions whose names match the `prefix-vX.Y` form (e.g. `lib-v1.0.0`, `cli-v2.0.0-beta.1`; bare `v1.0.0` / `latest` / `stable` are unaffected) and log the number skipped, so bulk cleanup does not delete sub-projects by accident. `regex` mode matches the explicit regex and does not skip (writing `^lib-` deletes versions starting with `lib-`).
+When `prefix` is empty there is a fallback protection: `by_count` / `by_days` / `by_count_days` automatically skip sub-project versions whose names match the `prefix-vX.Y` form (e.g. `lib-v1.0.0`, `cli-v2.0.0-beta.1`; bare `v1.0.0` / `latest` / `stable` are unaffected) and log the number skipped, so bulk cleanup does not delete sub-projects by accident. `regex` mode matches the explicit regex and does not skip (writing `^lib-` deletes versions starting with `lib-`).
 
 ```yaml
 with:
@@ -193,7 +209,7 @@ with:
 
 When `delete_git_tag: true` is set, Releases and Git Tags are fetched separately and each is filtered and deleted by the same `prefix` / `mode` / `keep` / `days` / `regex` / `protect` rules. Versions are never paired by list index or count, so tag-only versions are also included in cleanup.
 
-In `by_count` and `by_days` modes, a Tag with the same name as a Release uses the Release's creation time first; a Tag without a matching Release uses the commit time of the commit it points to. If the time of an unprotected Tag cannot be determined, the task stops with an error to avoid accidental deletion.
+In `by_count`, `by_days` and `by_count_days` modes, a Tag with the same name as a Release uses the Release's creation time first; a Tag without a matching Release uses the commit time of the commit it points to. If the time of an unprotected Tag cannot be determined, the task stops with an error to avoid accidental deletion.
 
 ## Output
 
@@ -307,7 +323,7 @@ func cleanup(ctx context.Context, token string) error {
 		Client:    client,
 		Owner:     "dtapps",
 		Repo:      "release-cleaner-action",
-		Mode:      cleaner.ModeByCount, // or cleaner.ModeByDays / cleaner.ModeRegex
+		Mode:      cleaner.ModeByCount, // or cleaner.ModeByDays / cleaner.ModeByCountDays / cleaner.ModeRegex
 		Keep:      5,
 		Protect:   `^(v\d+\.\d+\.\d+|latest|stable)$`,
 		Prefix:    "lib-", // optional: only handle versions with this prefix; empty means no prefix filter

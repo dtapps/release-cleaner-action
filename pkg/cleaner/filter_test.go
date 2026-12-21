@@ -35,6 +35,39 @@ func TestFilterReleasesByDaysAndRegex(t *testing.T) {
 		}
 	})
 
+	t.Run("by_count_days deletes only when both conditions match", func(t *testing.T) {
+		releases := []Release{
+			{ID: 1, TagName: "v1", CreatedAt: time.Now().Format(time.RFC3339)},
+			{ID: 2, TagName: "r2", CreatedAt: time.Now().AddDate(0, 0, -2).Format(time.RFC3339)},
+			{ID: 3, TagName: "r3", CreatedAt: time.Now().AddDate(0, 0, -3).Format(time.RFC3339)},   // 超出 keep 名额，但仍在 days 内
+			{ID: 4, TagName: "old", CreatedAt: time.Now().AddDate(0, 0, -25).Format(time.RFC3339)}, // 超出 keep 名额且早于 days
+		}
+		got := filterReleases(releases, ModeByCountDays, 2, 15, time.UTC, nil, nil)
+		var names []string
+		for _, rel := range got {
+			names = append(names, rel.TagName)
+		}
+		if !reflect.DeepEqual(names, []string{"old"}) {
+			t.Fatalf("by_count_days toDelete = %v, want [old]", names)
+		}
+
+		// 老版本未超出 keep 名额时同样保留；受保护版本不占名额。
+		releases = []Release{
+			{ID: 1, TagName: "test-protected", CreatedAt: time.Now().Format(time.RFC3339)},
+			{ID: 2, TagName: "r1", CreatedAt: time.Now().AddDate(0, 0, -1).Format(time.RFC3339)},
+			{ID: 3, TagName: "old-2", CreatedAt: time.Now().AddDate(0, 0, -30).Format(time.RFC3339)},
+			{ID: 4, TagName: "old-3", CreatedAt: time.Now().AddDate(0, 0, -35).Format(time.RFC3339)},
+		}
+		got = filterReleases(releases, ModeByCountDays, 2, 15, time.UTC, protect, nil)
+		names = nil
+		for _, rel := range got {
+			names = append(names, rel.TagName)
+		}
+		if !reflect.DeepEqual(names, []string{"old-3"}) {
+			t.Fatalf("by_count_days toDelete = %v, want [old-3]", names)
+		}
+	})
+
 	t.Run("regex deletes matching unprotected releases", func(t *testing.T) {
 		releases := []Release{
 			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
@@ -76,6 +109,23 @@ func TestFilterTagsByDaysAndRegex(t *testing.T) {
 		tags := []Tag{{Name: "bad", CreatedAt: "not-a-time"}}
 		if got := filterTags(tags, ModeByDays, 0, 30, time.UTC, nil, nil); len(got) != 0 {
 			t.Fatalf("by_days toDelete = %v, want empty", got)
+		}
+	})
+
+	t.Run("by_count_days deletes only when both conditions match", func(t *testing.T) {
+		tags := []Tag{
+			{Name: "v1", CreatedAt: time.Now().Format(time.RFC3339)},
+			{Name: "r2", CreatedAt: time.Now().AddDate(0, 0, -2).Format(time.RFC3339)},
+			{Name: "r3", CreatedAt: time.Now().AddDate(0, 0, -3).Format(time.RFC3339)},   // 超出 keep 名额，但仍在 days 内
+			{Name: "old", CreatedAt: time.Now().AddDate(0, 0, -25).Format(time.RFC3339)}, // 超出 keep 名额且早于 days
+		}
+		got := filterTags(tags, ModeByCountDays, 2, 15, time.UTC, nil, nil)
+		var names []string
+		for _, tag := range got {
+			names = append(names, tag.Name)
+		}
+		if !reflect.DeepEqual(names, []string{"old"}) {
+			t.Fatalf("by_count_days toDelete = %v, want [old]", names)
 		}
 	})
 

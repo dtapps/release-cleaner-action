@@ -195,9 +195,9 @@ func readSettings() (settings, error) {
 	}
 	for name := range cfgFile.Modes {
 		switch name {
-		case cleaner.ModeByCount, cleaner.ModeByDays, cleaner.ModeRegex:
+		case cleaner.ModeByCount, cleaner.ModeByDays, cleaner.ModeByCountDays, cleaner.ModeRegex:
 		default:
-			errs = append(errs, fmt.Sprintf("配置文件 modes 包含未知模式 %q（仅支持 by_count / by_days / regex）", name))
+			errs = append(errs, fmt.Sprintf("配置文件 modes 包含未知模式 %q（仅支持 by_count / by_days / by_count_days / regex）", name))
 		}
 	}
 	modeSection := cfgFile.Modes[s.mode]
@@ -237,9 +237,9 @@ func readSettings() (settings, error) {
 		errs = append(errs, fmt.Sprintf("参数 days 必须是非负整数，当前值: %q", daysValue))
 	}
 	switch s.mode {
-	case cleaner.ModeByCount, cleaner.ModeByDays, cleaner.ModeRegex:
+	case cleaner.ModeByCount, cleaner.ModeByDays, cleaner.ModeByCountDays, cleaner.ModeRegex:
 	default:
-		errs = append(errs, fmt.Sprintf("参数 mode 必须是 by_count / by_days / regex，当前值: %q", s.mode))
+		errs = append(errs, fmt.Sprintf("参数 mode 必须是 by_count / by_days / by_count_days / regex，当前值: %q", s.mode))
 	}
 	if s.mode == cleaner.ModeRegex && s.regexPattern == "" {
 		errs = append(errs, "参数 mode=regex 时必须提供 regex")

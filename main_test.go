@@ -145,6 +145,25 @@ func TestRunCleansFromEnvironment(t *testing.T) {
 	})
 }
 
+// TestRunByCountDaysFromEnvironment 验证 by_count_days 模式从环境变量到清理的完整链路。
+func TestRunByCountDaysFromEnvironment(t *testing.T) {
+	api := &runTestAPI{
+		releases: []cleaner.Release{
+			{ID: 1, TagName: "v1", CreatedAt: "2024-01-01T00:00:00Z"},
+			{ID: 2, TagName: "v2", CreatedAt: "2024-02-01T00:00:00Z"},
+			{ID: 3, TagName: "v3", CreatedAt: "2024-03-01T00:00:00Z"},
+		},
+	}
+	server := newRunTestServer(t, api)
+
+	setRunEnv(t, server.URL, "by_count_days", "1", "^$", "false", "false")
+	if err := run(io.Discard, io.Discard); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+
+	assertDeleted(t, api.deleted, []string{"release:1", "release:2"})
+}
+
 // TestRunDryRunFromEnvironment 验证环境变量 dry_run 能阻止真实删除。
 func TestRunDryRunFromEnvironment(t *testing.T) {
 	api := &runTestAPI{
@@ -238,7 +257,7 @@ func TestReadSettingsValidationErrors(t *testing.T) {
 		},
 		{
 			name:        "unknown mode",
-			errContains: "参数 mode 必须是 by_count / by_days / regex",
+			errContains: "参数 mode 必须是 by_count / by_days / by_count_days / regex",
 			setup:       func(t *testing.T) { t.Setenv("INPUT_MODE", "nope") },
 		},
 		{
@@ -271,6 +290,22 @@ func TestReadSettingsValidationErrors(t *testing.T) {
 				t.Fatalf("readSettings() error = %v, want error containing %q", err, tc.errContains)
 			}
 		})
+	}
+}
+
+func TestReadSettingsAcceptsByCountDays(t *testing.T) {
+	clearActionInputs(t)
+	setEmptyConfigFile(t)
+	t.Setenv("INPUT_TOKEN", "test-token")
+	t.Setenv("GITHUB_REPOSITORY", "acme/app")
+	t.Setenv("INPUT_MODE", "by_count_days")
+
+	s, err := readSettings()
+	if err != nil {
+		t.Fatalf("readSettings() error = %v, want by_count_days accepted", err)
+	}
+	if s.mode != "by_count_days" {
+		t.Fatalf("mode = %q, want by_count_days", s.mode)
 	}
 }
 

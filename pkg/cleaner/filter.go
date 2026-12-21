@@ -71,6 +71,29 @@ func filterReleases(releases []Release, mode string, keep, days int, location *t
 		}
 		return toDelete
 
+	case ModeByCountDays:
+		// 两个条件同时满足才删除：既超出 keep 名额，又早于 days 天。
+		cutoff := time.Now().In(location).AddDate(0, 0, -days)
+		var count int
+		var toDelete []Release
+		for _, rel := range releases {
+			if protect != nil && protect.MatchString(rel.TagName) {
+				continue
+			}
+			count++
+			if count <= keep {
+				continue
+			}
+			created, ok := parseCreatedAt(rel.CreatedAt, location)
+			if !ok {
+				continue
+			}
+			if created.Before(cutoff) {
+				toDelete = append(toDelete, rel)
+			}
+		}
+		return toDelete
+
 	default: // regex
 		var toDelete []Release
 		for _, rel := range releases {
@@ -119,6 +142,29 @@ func filterTags(tags []Tag, mode string, keep, days int, location *time.Location
 		var toDelete []Tag
 		for _, tag := range tags {
 			if protect != nil && protect.MatchString(tag.Name) {
+				continue
+			}
+			created, ok := parseCreatedAt(tag.CreatedAt, location)
+			if !ok {
+				continue
+			}
+			if created.Before(cutoff) {
+				toDelete = append(toDelete, tag)
+			}
+		}
+		return toDelete
+
+	case ModeByCountDays:
+		// 两个条件同时满足才删除：既超出 keep 名额，又早于 days 天。
+		cutoff := time.Now().In(location).AddDate(0, 0, -days)
+		var count int
+		var toDelete []Tag
+		for _, tag := range tags {
+			if protect != nil && protect.MatchString(tag.Name) {
+				continue
+			}
+			count++
+			if count <= keep {
 				continue
 			}
 			created, ok := parseCreatedAt(tag.CreatedAt, location)

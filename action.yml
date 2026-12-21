@@ -1,5 +1,5 @@
 name: 'Release Cleaner'
-description: '自动清理 GitHub 仓库中的旧版本 Release，支持按数量、天数、正则匹配三种模式，可按相同规则独立清理 Git Tag，并提供预演模式'
+description: '自动清理 GitHub 仓库中的旧版本 Release，支持按数量、天数、数量与天数、正则匹配四种模式，可按相同规则独立清理 Git Tag，并提供预演模式'
 author: 'dtapps'
 branding:
   icon: 'trash-2'
@@ -23,7 +23,7 @@ inputs:
     required: false
     default: 'latest'
   mode:
-    description: '清理模式：by_count / by_days / regex'
+    description: '清理模式：by_count / by_days / by_count_days / regex'
     required: false
     default: 'by_count'
   config_file:
@@ -31,11 +31,11 @@ inputs:
       modes 按 mode 细分的配置，优先级：with 参数 > mode 配置 > 全局配置 > 默认值'
     required: false
   keep:
-    description: 'by_count 模式下保留最近多少个版本，必须是非负整数'
+    description: 'by_count / by_count_days 模式下保留最近多少个版本，必须是非负整数'
     required: false
     default: '5'
   days:
-    description: 'by_days 模式下保留多少天内的版本，必须是非负整数'
+    description: 'by_days / by_count_days 模式下保留多少天内的版本，必须是非负整数'
     required: false
     default: '30'
   regex:
@@ -47,7 +47,8 @@ inputs:
     required: false
     default: '^(v\d+\.\d+\.\d+|latest|stable)$'
   prefix:
-    description: '版本名称前缀，非空时只处理该前缀的 Release 与 Git Tag（如 lib-），protect 与 regex 匹配去掉前缀后的名称部分；为空时 by_count / by_days 自动跳过「前缀-v版本号」形式的子项目版本'
+    description: '版本名称前缀，非空时只处理该前缀的 Release 与 Git Tag（如 lib-），protect 与 regex 匹配去掉前缀后的名称部分；为空时 by_count / by_days / by_count_days
+      自动跳过「前缀-v版本号」形式的子项目版本'
     required: false
     default: ''
   delete_git_tag:

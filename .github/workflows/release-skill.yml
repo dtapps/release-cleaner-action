@@ -1,0 +1,23 @@
+# 发布 Skill
+# 复用 dtapps/ci-templates 的共用模板，仓库差异全部定义在 .github/plugin.yml。
+# https://github.com/dtapps/ci-templates
+name: 发布 Skill
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要发布Skill的版本，例如 v1.0.0；填 nightly 自动生成带日期的 nightly 版本'
+        required: true
+        type: string
+        default: 'nightly'
+
+permissions:
+  contents: read # 检出代码所需；Skill 平台使用各自的 secrets，不写 GitHub
+
+jobs:
+  skill:
+    uses: dtapps/ci-templates/.github/workflows/plugin-release-skill.yml@v1.6.0
+    with:
+      version: ${{ inputs.version || 'nightly' }}
+    secrets: inherit

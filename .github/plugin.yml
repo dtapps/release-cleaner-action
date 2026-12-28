@@ -1,0 +1,16 @@
+# 仓库级配置：.github/workflows 下的发版工作流（release.yml / release-image.yml / release-skill.yml）共用。
+# 复制到其他 dtapps/release-*-action 仓库时，只需要修改本文件即可，工作流本身无需改动。
+# 变量名只能包含字母、数字、下划线；工作流解析后作为作业输出参与 env、if 与脚本的变量替换。
+# 镜像仓库地址由 IMAGE_NAME 直接给出；Release 正文与发版公告分别固定使用 release-changelog-action、release-announce-action，均不在此配置。
+
+# 插件名
+PLUGIN_NAME: release-cleaner-action
+
+# 插件标题
+PLUGIN_TITLE: Release Cleaner
+
+# Release 正文下载表格追加的图标列（对应 release-changelog 的 download_icons），留空则不追加
+PLUGIN_DOWNLOAD_ICONS: virustotal
+
+# Skill 目录（相对仓库根）：发布 SkillHub / ClawHub / 360 Secure SkillHub 时使用
+PLUGIN_SKILL_DIR: skills/github-release-cleaner-action-use

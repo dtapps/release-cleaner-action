@@ -1,4 +1,5 @@
-# GitHub CI 去重 Action 使用（github-ci-dedup-action-use）1.0.2
+# 推送检查 Linux 全量双架构
+# https://github.com/dtapps/ci-templates
 name: PushRequest
 
 on:
@@ -7,68 +8,12 @@ on:
   pull_request:
     branches: ['**']
 
-# 并发策略：同一提交的 push / pull_request 进入同一组串行排队，绝不取消正在运行的旧运行。
-# group 用 PR 头提交（两种事件下取值一致），不能用 github.sha（PR 下是临时合并提交）。
-# cancel-in-progress: false 让后来者等待，前一个留下成功记录后去重才能命中。
-# queue: max 让同组最多 100 个 pending 按 FIFO 依次执行，避免默认 single 顶掉旧 pending。
-# 注意：queue: max 不能与 cancel-in-progress: true 组合，否则 workflow 校验失败。
-concurrency:
-  group: push-check-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: false
-  queue: max
-
 permissions:
-  contents: read
-  actions: read
+  contents: read # 检出调用方代码与模板仓库自身所需
+  packages: read # 拉取 GHCR 上的 CI 镜像（公开镜像亦可匿名拉，写上以防仓库转私有）
+  actions: read # 去重 Action 查询历史 run / job 所需
 
 jobs:
-  # 轻量去重检查 Job：只调用 Action，不做 checkout / 编译
-  ci_dedup_check:
-    name: 检查去重
-    runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.dedup.outputs.skip }}
-      matched_run_id: ${{ steps.dedup.outputs.matched_run_id }}
-    steps:
-      - name: 检查 CI 去重
-        id: dedup
-        uses: dtapps/ci-dedup-action@main
-        with:
-          workflow_file: push.yml
-          # 与 check Job 名称一致；os/arch 已可选，不传则直接用完整名称匹配
-          job_name: check
-
-  check:
-    needs: ci_dedup_check
-    if: needs.ci_dedup_check.outputs.skip != 'true'
-    runs-on: ubuntu-26.04
-    container:
-      image: ghcr.io/dtapps/golang:latest
-      env:
-        GIT_SHIM_SAFE_DIRECTORY: 'true'
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v7
-      # GitHub CI 模板脚本 Action 使用（github-ci-templates-action-use）1.3.2
-      - name: 同步 CI 模板脚本
-        uses: dtapps/ci-templates@main
-        with:
-          with: skill
-      - name: 缓存 Go module
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.GO_PATH_DIR }}/pkg/mod
-          key: ${{ runner.os }}-go-mod-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-mod-
-      - name: 缓存 Go build 缓存
-        uses: actions/cache@v6
-        with:
-          path: ${{ format('{0}/.cache/go-build', env.HOME) }}
-          key: ${{ runner.os }}-go-build-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-build-
-      - name: 安装依赖
-        run: make deps
-      - name: 项目检查
-        run: make check
+  check-linux:
+    uses: dtapps/ci-templates/.github/workflows/push-check-linux-go-single-lint.yml@v1.6.0
+    secrets: inherit

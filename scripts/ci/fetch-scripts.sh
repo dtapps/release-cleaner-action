@@ -17,6 +17,7 @@
 #   sh scripts/ci/fetch-scripts.sh --no-fallback      # 只用起点源，失败不换源
 #   sh scripts/ci/fetch-scripts.sh --with release     # 额外拉发布脚本（generate-*.sh）
 #   sh scripts/ci/fetch-scripts.sh --with skill       # 额外拉 skill 版本号同步脚本
+#   sh scripts/ci/fetch-scripts.sh --with virustotal  # 额外拉 VirusTotal 上传脚本
 #   sh scripts/ci/fetch-scripts.sh --with fpk         # 额外拉 fpk 打包脚本
 #   sh scripts/ci/fetch-scripts.sh --with wails3      # 额外拉 wails3 打包脚本（scripts/goreleaser/package-*.go）
 #   sh scripts/ci/fetch-scripts.sh --with goreleaser  # 额外拉 goreleaser 打包脚本（fpk + wails3）
@@ -61,6 +62,7 @@
 # with 分组（基础清单始终下载，--with 只在其上追加）：
 #   release     额外下载 scripts/ci/generate-sha256sums.sh / generate-build-time.sh / generate-git-commit.sh
 #   skill       额外下载 scripts/ci/sync-skill-version.sh（同步 skills/*/SKILL.md 的 version）
+#   virustotal  额外下载 scripts/ci/upload-virustotal.sh（按 Release 的 SHA256SUMS 提交 VirusTotal）
 #   fpk         额外下载 skills/goreleaser-packaging-spec-with-fpk/scripts/package-fpk.sh → scripts/goreleaser/package-fpk.sh
 #   wails3      额外下载 skills/goreleaser-packaging-spec-wails3/scripts/package-linux.go、package-darwin.go、
 #               package-windows.go → scripts/goreleaser/package-linux.go、package-darwin.go、package-windows.go
@@ -156,6 +158,13 @@ scripts/ci/publish-secure-skills.sh
 EOF
 }
 
+# VirusTotal 上传脚本：按 Release 的 SHA256SUMS 逐个查询/上传
+group_virustotal() {
+  cat <<'EOF'
+scripts/ci/upload-virustotal.sh
+EOF
+}
+
 # 打包类 skill 脚本在模板仓库里位于 skills/ 下，业务仓库统一落到 scripts/goreleaser/
 group_fpk() {
   cat <<'EOF'
@@ -180,6 +189,9 @@ manifest() {
   esac
   case " $WITH " in
     *' skill '*) group_skill ;;
+  esac
+  case " $WITH " in
+    *' virustotal '*) group_virustotal ;;
   esac
   case " $WITH " in
     *' fpk '*) group_fpk ;;
@@ -224,13 +236,13 @@ append_with() {
           esac
         done
         ;;
-      release | skill | fpk | wails3)
+      release | skill | virustotal | fpk | wails3)
         case " $WITH " in
           *" $aw_item "*) ;;
           *) WITH="${WITH}${WITH:+ }$aw_item" ;;
         esac
         ;;
-      *) die "未知的 with 分组：${aw_item}（可用 release / skill / fpk / wails3 / goreleaser）" ;;
+      *) die "未知的 with 分组：${aw_item}（可用 release / skill / virustotal / fpk / wails3 / goreleaser）" ;;
     esac
   done
 }
@@ -284,12 +296,12 @@ while [ $# -gt 0 ]; do
       ;;
     --with)
       [ "$#" -ge 2 ] && [ -n "$2" ] \
-        || die "--with 需要一个值：release / skill / fpk / wails3 / goreleaser"
+        || die "--with 需要一个值：release / skill / virustotal / fpk / wails3 / goreleaser"
       append_with "$2"
       shift 2
       ;;
     --with=*)
-      [ -n "${1#--with=}" ] || die "--with 需要一个值：release / skill / fpk / wails3 / goreleaser"
+      [ -n "${1#--with=}" ] || die "--with 需要一个值：release / skill / virustotal / fpk / wails3 / goreleaser"
       append_with "${1#--with=}"
       shift
       ;;

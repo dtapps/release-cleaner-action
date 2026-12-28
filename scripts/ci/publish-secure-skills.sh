@@ -41,15 +41,31 @@ else
   changelog="发布 ${TAG:-}（${VERSION_TYPE:-} / ${CHANNEL:-}，version=${VERSION:-}）"
 fi
 
+is_version_exists() {
+  printf '%s\n' "$1" | grep -Eiq \
+    -e '版本.*(已存在|已发布)' \
+    -e '(已存在|已发布).*版本' \
+    -e 'slug.*(已存在|冲突)' \
+    -e '版本号.*(必须大于|不能小于|必须高于)' \
+    -e 'version.*(already exists|exists|published|duplicate|must be greater|greater than|higher than|increment)' \
+    -e '(already exists|duplicate|published).*version'
+}
+
 retry_wait="${PUBLISH_RETRY_WAIT:-60}"
 attempt=0
 while :; do
-  if secure-skills --no-input publish "$skill_dir" \
+  if output="$(secure-skills --no-input publish "$skill_dir" \
     --slug "$skill_slug" \
     --name "$skill_name" \
     --version "$version" \
-    --changelog "$changelog"; then
+    --changelog "$changelog" 2>&1)"; then
+    [ -n "$output" ] && printf '%s\n' "$output" >&2
     log "发布成功：${skill_dir}"
+    exit 0
+  fi
+  [ -n "$output" ] && printf '%s\n' "$output" >&2
+  if is_version_exists "$output"; then
+    log "跳过（版本 ${version} 已存在）：${skill_dir}"
     exit 0
   fi
   if [ "$attempt" -ge "$max_retries" ]; then

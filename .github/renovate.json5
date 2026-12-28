@@ -31,7 +31,28 @@
   // dependencies 与 dependabot.yml 同名（同一套标签）；renovate 用来区分来源，
   // 两个机器人同时生效时按这个标签能单独筛出 Renovate 开的 PR。
   labels: ["dependencies", "renovate"],
-  enabledManagers: ["gomod", "github-actions", "dockerfile"],
+  enabledManagers: ["gomod", "github-actions", "dockerfile", "custom.regex"],
+  customManagers: [
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github\\/workflows\\/.+\\.ya?ml$/"],
+      matchStrings: [
+        // RE2 不支持前后断言；^ / $ 只匹配整个文件首尾，不要用行首锚点
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?(?: versioning=(?<versioning>\\S+))?\\s+[\\w-]*version:\\s*['\"]?(?<currentValue>[^'\"\\s]+)['\"]?",
+      ],
+    },
+    {
+      customType: "regex",
+      managerFilePatterns: [
+        "/^[^/]+\\.ya?ml$/",
+        "/^\\.cnb\\/workflows\\/.+\\.ya?ml$/",
+      ],
+      matchStrings: [
+        "(?:^|\\r?\\n)[ \\t]*image:[ \\t]*(?<depName>[^\\s:#]+):(?<currentValue>[^\\s#]+)",
+      ],
+      datasourceTemplate: "docker",
+    },
+  ],
   // 依赖更新 PR 一律人工确认后合并（检查项见 .github/workflows/push.yml）。
   automerge: false,
   packageRules: [
@@ -93,6 +114,61 @@
       matchManagers: ["dockerfile"],
       matchPackageNames: ["ghcr.io/dtapps/golang"],
       enabled: false,
+    },
+    // ---------- 自定义 Docker 版本（dockerfile） ----------
+    // Docker 镜像：默认规则，适用于其他未匹配的镜像
+    {
+      description: "Docker 镜像默认版本检测",
+      matchDatasources: ["docker"],
+      addLabels: ["docker"],
+    },
+    // Docker 镜像：标准 SemVer 标签
+    {
+      description: "Docker 镜像 SemVer 版本检测",
+      matchDatasources: ["docker"],
+      matchCurrentValue: "/^v?\\d+\\.\\d+\\.\\d+$/",
+      versioning: "semver",
+      addLabels: ["docker"],
+    },
+    // Docker 镜像：Go 风格 RC/Beta/Alpha 标签
+    {
+      description: "Docker 镜像 Go 预发布版本检测",
+      matchDatasources: ["docker"],
+      matchCurrentValue: "/^v?\\d+\\.\\d+(?:\\.\\d+)?(?:rc|beta|alpha)\\d+$/",
+      versioning: "regex:^(?:v)?(?<major>\\d+)\\.(?<minor>\\d+)(?:\\.(?<patch>\\d+))?(?<prerelease>rc\\d+|beta\\d+|alpha\\d+)$",
+      ignoreUnstable: false,
+      addLabels: ["docker"],
+    },
+    // ---------- 自定义 Action 工具版本（custom.regex） ----------
+    // 跟进 workflow 中 # renovate: 注释标注的 with: 版本输入（codecov CLI / coveralls coverage-reporter）。
+    {
+      matchManagers: ["custom.regex"],
+      addLabels: ["github-actions"],
+      // 与 dependabot.yml github-actions 的 cooldown.default-days: 0 对齐。
+      minimumReleaseAge: "0 days",
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "自定义 Action 工具版本（非 major）",
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchFileNames: [
+        "/^[^/]+\\.ya?ml$/",
+        "/^\\.cnb\\/workflows\\/.+\\.ya?ml$/",
+      ],
+      addLabels: ["docker"],
+      minimumReleaseAge: "0 days",
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchFileNames: [
+        "/^[^/]+\\.ya?ml$/",
+        "/^\\.cnb\\/workflows\\/.+\\.ya?ml$/",
+      ],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "CNB Docker 镜像（非 major）",
     },
   ],
 }

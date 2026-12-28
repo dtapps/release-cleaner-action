@@ -97,54 +97,33 @@ format: fetch-scripts format-go format-yaml format-json format-json5 format-sql 
 ## 检查 / 测试 相关
 #####################
 
-# 统一定义构建命令
-# CGO_ENABLED=0: 禁用 CGO，实现完全静态链接
-# CGO_ENABLED=1: 启用 CGO，实现动态链接
-LINT_ENV = CGO_ENABLED=0
-
-# 定义 Lint 过程中需要激活的 Go Build Tags
-LINT_TAGS = goolm,stdjson,purego
-
-# Lint 扫描的目标平台，默认当前平台；CI 通过 LINT_PLATFORMS=... 覆盖为全平台
-LINT_PLATFORMS ?= $(shell go env GOOS)/$(shell go env GOARCH)
-
-# -printf=false 关闭 printf 分析，避免 i18n.T() 作日志 format 时触发错误
-.PHONY: check-go-vet
-check-go-vet: ## 运行 Go 静态检查
-	@echo "[Check] -> 运行 Go vet 静态检查 (Tags: $(LINT_TAGS))..."
-	$(LINT_ENV) go vet -tags=$(LINT_TAGS) -printf=false ./...
+.PHONY: check-go-build
+check-go-build:
+	task check:go-build
 
 .PHONY: check-go-lint
-check-go-lint: ## 运行 Go lint 扫描
-	@echo "[Check] -> 运行 Go lint 扫描 (平台: $(LINT_PLATFORMS), Tags: $(LINT_TAGS))..."
-	@for os_arch in $(LINT_PLATFORMS); do \
-		os=$$(echo $$os_arch | cut -d'/' -f1); \
-		arch=$$(echo $$os_arch | cut -d'/' -f2); \
-		echo "  -> $$os 平台 ($$arch)"; \
-		$(LINT_ENV) GOOS=$$os GOARCH=$$arch golangci-lint fmt; \
-		$(LINT_ENV) GOOS=$$os GOARCH=$$arch golangci-lint run --build-tags $(LINT_TAGS); \
-	done
+check-go-lint:
+	task check:go-lint IGNORE_TOOL_ERROR=true
 
 .PHONY: check-go-fix
-check-go-fix: ## 运行 Go fix 问题
-	@echo "[Check] -> 运行 Go fix 问题 (Tags: $(LINT_TAGS))..."
-	$(LINT_ENV) golangci-lint run --fix --build-tags $(LINT_TAGS)
+check-go-fix:
+	task check:go-fix IGNORE_TOOL_ERROR=true
 
 .PHONY: check-go-test
-check-go-test: ## 运行 Go 单元测试
-	@echo "[Check] -> 运行 Go 单元测试 (Tags: $(LINT_TAGS))..."
-	$(LINT_ENV) go test -tags=$(LINT_TAGS) $(GO_COVER_TEST_FLAGS) $(GO_COVER_SCAN)
+check-go-test:
+	task check:go-test
 
 .PHONY: check-go-vuln
-check-go-vuln: ## 运行 Go 依赖漏洞检查
-	@echo "[Check] -> 运行 Go 依赖漏洞检查 (Tags: $(LINT_TAGS))..."
-	$(LINT_ENV) govulncheck -tags=$(LINT_TAGS) -scan=package -show verbose ./...
+check-go-vuln:
+	task check:go-vuln IGNORE_TOOL_ERROR=true
 
 .PHONY: check-go
-check-go: check-go-vet check-go-lint check-go-fix check-go-test check-go-vuln ## 检查后端项目
+check-go:
+	task check:go
 
 .PHONY: check
-check: check-go ## 检查/测试项目
+check:
+	task check:all
 
 #####################
 ## 更新 / 拉取 / 推送 相关
@@ -273,7 +252,7 @@ goreleaser-release: ## 发布构建全平台归档（可传 VERSION=<tag>）
 .PHONY: fetch-scripts
 fetch-scripts:
 	@echo "[Scripts] 同步 CI 模板脚本..."
-	sh scripts/ci/fetch-scripts.sh --with skill
+	sh scripts/ci/fetch-scripts.sh --with skill,virustotal
 
 # 只更新 fetch-scripts.sh 自身（按 CI 平台自动选源）
 .PHONY: update-fetch-scripts

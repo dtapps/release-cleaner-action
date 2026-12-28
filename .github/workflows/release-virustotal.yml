@@ -1,0 +1,23 @@
+# 上传插件产物到 VirusTotal
+# 复用 dtapps/ci-templates 的共用模板，仓库差异全部定义在 .github/plugin.yml。
+# https://github.com/dtapps/ci-templates
+name: 上传插件产物到 VirusTotal
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要扫描的 Release 版本，例如 v1.0.0；填 nightly 自动生成带日期的 nightly 版本'
+        required: true
+        type: string
+        default: 'nightly'
+
+permissions:
+  contents: read # 检出代码与下载 Release 附件所需；上传 VirusTotal 使用 VIRUSTOTAL_API_KEY，不写 GitHub
+
+jobs:
+  virustotal:
+    uses: dtapps/ci-templates/.github/workflows/plugin-release-virustotal.yml@v1.6.0
+    with:
+      version: ${{ inputs.version || 'nightly' }}
+    secrets: inherit

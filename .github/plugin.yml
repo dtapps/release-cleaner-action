@@ -9,8 +9,8 @@ PLUGIN_NAME: release-cleaner-action
 # 插件标题
 PLUGIN_TITLE: Release Cleaner
 
-# Release 正文下载表格追加的图标列（对应 release-changelog 的 download_icons），留空则不追加
-PLUGIN_DOWNLOAD_ICONS: virustotal
+# Release 正文下载表格追加的图标列（对应 release-changelog 的 download_icons），支持 downloads,virustotal，留空则不追加
+PLUGIN_DOWNLOAD_ICONS: downloads,virustotal
 
 # Skill 目录（相对仓库根）：发布 SkillHub / ClawHub / 360 Secure SkillHub 时使用
 PLUGIN_SKILL_DIR: skills/github-release-cleaner-action-use

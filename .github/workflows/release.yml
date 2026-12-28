@@ -14,6 +14,30 @@ on:
         required: true
         type: string
         default: 'nightly'
+      plugin_runner:
+        description: 'release 插件执行方式：action 走 GitHub Action（需已发布 CLI），docker 走 ghcr 镜像（可用未发版的 main 代码）'
+        required: false
+        type: choice
+        default: 'action'
+        options:
+          - action
+          - docker
+      plugin_image_tag:
+        description: 'plugin_runner 为 docker 时的镜像 tag：latest 为最近正式版，nightly 为每次 push 构建的最新镜像'
+        required: false
+        type: choice
+        default: 'latest'
+        options:
+          - latest
+          - nightly
+      plugin_image_registry:
+        description: 'plugin_runner 为 docker 时的镜像来源：ghcr 用 ghcr.io/dtapps/<插件名>，dockerhub 用 Docker Hub 的 dtapps/<插件名>'
+        required: false
+        type: choice
+        default: 'ghcr'
+        options:
+          - ghcr
+          - dockerhub
 
 permissions:
   contents: write # 创建 Release 并上传附件
@@ -22,8 +46,12 @@ permissions:
 
 jobs:
   release:
-    uses: dtapps/ci-templates/.github/workflows/plugin-release.yml@v1.6.0
+    uses: dtapps/ci-templates/.github/workflows/plugin-release.yml@main
     with:
       # 手动触发用输入的版本；定时任务无输入，默认 nightly。
       version: ${{ inputs.version || 'nightly' }}
+      # 定时任务无输入，默认 action + latest。
+      plugin_runner: ${{ inputs.plugin_runner || 'action' }}
+      plugin_image_tag: ${{ inputs.plugin_image_tag || 'latest' }}
+      plugin_image_registry: ${{ inputs.plugin_image_registry || 'ghcr' }}
     secrets: inherit

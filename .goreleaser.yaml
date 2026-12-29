@@ -1,7 +1,7 @@
-# GoReleaser 打包规范（全部架构 CLI）（goreleaser-packaging-spec-all-arch-cli）1.2.9
+# GoReleaser 打包规范（CLI）（goreleaser-packaging-spec-cli）1.2.9
 # release-cleaner-action 的构建与打包入口，按上述模板落地。
 #
-# 本次发布平台集合 P：linux 全部 13 个架构 + darwin{amd64,arm64} + windows{386,amd64,arm64}，
+# 本次发布平台集合 P：linux{amd64,arm64} + darwin{amd64,arm64} + windows{amd64,arm64}，
 # 只产出归档（CLI 分发的是归档里可直接执行的二进制）。
 #
 # 用法：
@@ -11,7 +11,7 @@
 # 产物（dist/）：
 #   release-cleaner-action-<RawVersion>-linux-<arch>.tar.gz
 #   release-cleaner-action-<RawVersion>-darwin-{amd64,arm64}.zip
-#   release-cleaner-action-<RawVersion>-windows-{386,amd64,arm64}.zip
+#   release-cleaner-action-<RawVersion>-windows-{amd64,arm64}.zip
 #   SHA256SUMS
 #
 # 版本口径（spec §3.2）：归档文件名只取 RAW_VERSION，连字符原样保留，这里不做任何替换；
@@ -34,7 +34,7 @@ checksum:
     - release-cleaner-action-archive-windows
 
 builds:
-  # Linux：Go 1.27 支持的全部 13 个 GOARCH（spec §2.1）。
+  # Linux：amd64 / arm64（spec §2.1）。
   - id: release-cleaner-action-linux
     # main.go 在仓库根目录，版本变量定义在 main 包（见 main.go）。
     main: .
@@ -44,24 +44,9 @@ builds:
     goos:
       - linux
     goarch:
-      - '386'
       - amd64
-      - arm
       - arm64
-      - loong64
-      - mips
-      - mipsle
-      - mips64
-      - mips64le
-      - ppc64
-      - ppc64le
-      - riscv64
-      - s390x
-    # ABI 变体各取一个值：多取值会让同一 GOARCH 产出同名文件，除非改文件名模板。
-    goarm:
-      - '7'
-    gomips:
-      - hardfloat
+    # ABI 变体取一个值：多取值会让同一 GOARCH 产出同名文件，除非改文件名模板。
     goamd64:
       - v1
     flags:
@@ -90,7 +75,7 @@ builds:
       - -s -w
       - -X 'main.version={{ if .IsSnapshot }}v{{ .Version }}{{ else }}{{ trimprefix .Tag "refs/tags/" }}{{ end }}'
 
-  # windows：Go 1.27 支持 386 / amd64 / arm64（无 32 位 arm）。
+  # windows：amd64 / arm64。
   - id: release-cleaner-action-windows
     main: .
     binary: release-cleaner-action
@@ -99,7 +84,6 @@ builds:
     goos:
       - windows
     goarch:
-      - '386'
       - amd64
       - arm64
     flags:
@@ -143,33 +127,33 @@ archives:
 upx:
   - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "default") }}'
     goos: [linux]
-    goarch: ['386', amd64, arm, arm64]
+    goarch: [amd64, arm64]
   - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "1") }}'
     goos: [linux]
-    goarch: ['386', amd64, arm, arm64]
+    goarch: [amd64, arm64]
     compress: '1'
   - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "9") }}'
     goos: [linux]
-    goarch: ['386', amd64, arm, arm64]
+    goarch: [amd64, arm64]
     compress: '9'
   - enabled: '{{ and (eq .Env.UPX_LINUX_ENABLED "true") (eq .Env.UPX_LEVEL "best") }}'
     goos: [linux]
-    goarch: ['386', amd64, arm, arm64]
+    goarch: [amd64, arm64]
     compress: best
   - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "default") }}'
     goos: [windows]
-    goarch: ['386', amd64, arm64]
+    goarch: [amd64, arm64]
   - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "1") }}'
     goos: [windows]
-    goarch: ['386', amd64, arm64]
+    goarch: [amd64, arm64]
     compress: '1'
   - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "9") }}'
     goos: [windows]
-    goarch: ['386', amd64, arm64]
+    goarch: [amd64, arm64]
     compress: '9'
   - enabled: '{{ and (eq .Env.UPX_WINDOWS_ENABLED "true") (eq .Env.UPX_WINDOWS_LEVEL "best") }}'
     goos: [windows]
-    goarch: ['386', amd64, arm64]
+    goarch: [amd64, arm64]
     compress: best
   - enabled: '{{ and (eq .Env.UPX_DARWIN_ENABLED "true") (eq .Env.UPX_DARWIN_LEVEL "default") }}'
     goos: [darwin]

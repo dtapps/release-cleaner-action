@@ -22,6 +22,8 @@
 #   VT_API_BASE           API 基址，默认 https://www.virustotal.com/api/v3
 #   VT_INTERVAL           相邻两次 API 请求的间隔秒数，默认 15（免费 API 每分钟 4 次）
 #   VT_MAX_RETRIES        遇到 429 的重试次数，默认 3
+#   VT_READY_RETRIES      等 Release 附件出现的重试次数，默认 20
+#   VT_READY_INTERVAL     等 Release 附件出现的间隔秒数，默认 30
 #   VT_WORK_DIR           附件下载目录，默认临时目录（结束时删除）
 #   github：GH_TOKEN / GITHUB_REPOSITORY（gh CLI 直接读取），或 RELEASE_GITHUB_TOKEN / RELEASE_GITHUB_REPO
 #   cnb   ：CNB_TOKEN / CNB_REPO_SLUG，或 RELEASE_CNB_TOKEN / RELEASE_CNB_REPO；
@@ -115,9 +117,11 @@ VT_API=${VT_API_BASE:-https://www.virustotal.com/api/v3}
 VT_API=${VT_API%/}
 VT_INTERVAL=${VT_INTERVAL:-15}
 VT_MAX_RETRIES=${VT_MAX_RETRIES:-3}
-for vt_num in "$VT_INTERVAL" "$VT_MAX_RETRIES"; do
+VT_READY_RETRIES=${VT_READY_RETRIES:-20}
+VT_READY_INTERVAL=${VT_READY_INTERVAL:-30}
+for vt_num in "$VT_INTERVAL" "$VT_MAX_RETRIES" "$VT_READY_RETRIES" "$VT_READY_INTERVAL"; do
   case "$vt_num" in
-    '' | *[!0-9]*) die "VT_INTERVAL / VT_MAX_RETRIES 必须是数字（当前：${vt_num:-空}）" ;;
+    '' | *[!0-9]*) die "VT_INTERVAL / VT_MAX_RETRIES / VT_READY_RETRIES / VT_READY_INTERVAL 必须是数字（当前：${vt_num:-空}）" ;;
   esac
 done
 
@@ -158,8 +162,44 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 # 下载 Release 附件；文件名来自 SHA256SUMS，只接受平铺的普通文件名
+# 失败时把 HTTP 状态码留在 DL_HTTP、命令输出留在 DL_ERR，方便上层打印真实原因
+DL_HTTP=
+DL_ERR=
+dl_reason() {
+  dl_text=
+  [ -z "$DL_HTTP" ] || dl_text="HTTP ${DL_HTTP}"
+  if [ -n "$DL_ERR" ]; then
+    if [ -n "$dl_text" ]; then
+      dl_text="${dl_text}：${DL_ERR}"
+    else
+      dl_text=$DL_ERR
+    fi
+  fi
+  [ -n "$dl_text" ] || dl_text='未知原因'
+  printf '%s' "$dl_text"
+}
+# CNB 附件下载：这个接口不接受 Authorization 头（带上会直接 400 Invalid argument），
+# 所以先匿名取；只有匿名被拒（401/403）时才带令牌重试一次。结果写 DL_HTTP。
+cnb_fetch() {
+  cf_url=$1
+  cf_out=$2
+  DL_HTTP=$(curl -sSL --connect-timeout 10 --max-time 600 \
+    -w '%{http_code}' -o "$cf_out" "$cf_url" </dev/null 2>/dev/null) || DL_HTTP=000
+  case "$DL_HTTP" in
+    401 | 403)
+      [ -n "${CNB_TOKEN:-}" ] || return 0
+      rm -f "$cf_out"
+      DL_HTTP=$(curl -sSL --connect-timeout 10 --max-time 600 \
+        -H "Authorization: Bearer ${CNB_TOKEN}" \
+        -w '%{http_code}' -o "$cf_out" "$cf_url" </dev/null 2>/dev/null) || DL_HTTP=000
+      ;;
+  esac
+  return 0
+}
 download_asset() {
   da_name=$1
+  DL_HTTP=
+  DL_ERR=
   case "$da_name" in
     */* | .*)
       warn "忽略异常文件名：$da_name"
@@ -168,17 +208,22 @@ download_asset() {
   esac
   case "$PLATFORM" in
     github)
-      gh release download "$TAG" --pattern "$da_name" --dir "$DL_DIR" --clobber </dev/null >/dev/null 2>&1 \
+      DL_ERR=$(gh release download "$TAG" --pattern "$da_name" --dir "$DL_DIR" --clobber </dev/null 2>&1 >/dev/null) \
         || return 1
       ;;
     cnb)
-      curl -fsSL --connect-timeout 10 --max-time 600 --retry 3 \
-        -H "Authorization: Bearer ${CNB_TOKEN:-}" \
-        "$CNB_WEB/$CNB_REPO/-/releases/download/$TAG/$da_name" -o "$DL_DIR/$da_name" </dev/null 2>/dev/null \
-        || {
+      cnb_fetch "$CNB_WEB/$CNB_REPO/-/releases/download/$TAG/$da_name" "$DL_DIR/$da_name"
+      case "$DL_HTTP" in
+        200) ;;
+        *)
+          # 失败时服务端会把原因写在响应体里（如 release for tag v1.2.6 not found），带出来便于定位
+          if [ -s "$DL_DIR/$da_name" ]; then
+            DL_ERR=$(tr -d '\0' <"$DL_DIR/$da_name" 2>/dev/null | head -c 300 | tr -d '\r\n')
+          fi
           rm -f "$DL_DIR/$da_name"
           return 1
-        }
+          ;;
+      esac
       ;;
   esac
   [ -s "$DL_DIR/$da_name" ]
@@ -290,11 +335,25 @@ vt_upload() {
 SUMS_FILE='SHA256SUMS'
 
 info "开始上传 ${TAG} 的 Release 产物到 VirusTotal（平台：${PLATFORM}）"
-# 没有 SHA256SUMS 就无法确认要扫描哪些文件，直接失败让调用方看到
-if ! download_asset "$SUMS_FILE"; then
-  warn "下载 ${SUMS_FILE} 失败（tag：${TAG}），无法确认要上传的文件清单"
-  exit 1
-fi
+# 发版流水线里 Release 附件是在发布 Release 之后才上传的，VT 流水线可能先被触发，
+# 所以先等 SHA256SUMS 出现；401/403 是鉴权问题，等也不会变好，直接失败。
+vt_ready_attempt=0
+while :; do
+  download_asset "$SUMS_FILE" && break
+  vt_ready_attempt=$((vt_ready_attempt + 1))
+  case "$DL_HTTP" in
+    400 | 401 | 403)
+      warn "下载 ${SUMS_FILE} 被拒绝（$(dl_reason)），先确认版本号与令牌权限"
+      exit 1
+      ;;
+  esac
+  if [ "$vt_ready_attempt" -ge "$VT_READY_RETRIES" ]; then
+    warn "等待 ${VT_READY_RETRIES} 次仍取不到 ${SUMS_FILE}（tag：${TAG}，$(dl_reason)），无法确认要上传的文件清单"
+    exit 1
+  fi
+  warn "Release 附件还没就绪（${SUMS_FILE}，$(dl_reason)），${VT_READY_INTERVAL} 秒后重试（${vt_ready_attempt}/${VT_READY_RETRIES}）"
+  sleep "$VT_READY_INTERVAL"
+done
 
 TOTAL=0
 PRESENT=0
@@ -319,7 +378,7 @@ while IFS= read -r vt_line || [ -n "$vt_line" ]; do
 
   TOTAL=$((TOTAL + 1))
   if ! download_asset "$vt_name"; then
-    warn "下载失败，跳过上传：$vt_name"
+    warn "下载失败，跳过上传：${vt_name}（$(dl_reason)）"
     FAILED=$((FAILED + 1))
     continue
   fi

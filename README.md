@@ -309,7 +309,7 @@ import (
 	"time"
 
 	"github.com/dtapps/release-cleaner-action/pkg/cleaner"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 func cleanup(ctx context.Context, token string) error {

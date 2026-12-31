@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/dtapps/release-cleaner-action/pkg/cleaner"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 // version 版本号，打包时通过 ldflags 注入（RawVersion）。
